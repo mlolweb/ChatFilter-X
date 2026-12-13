@@ -156,7 +156,7 @@ subtitle:SetText("Chat spam filters with custom rules and chat buttons. /cfx hel
 
 local scroll = CreateFrame("ScrollFrame", "ChatFilterXScroll", panel, "UIPanelScrollFrameTemplate")
 scroll:SetPoint("TOPLEFT", subtitle, "BOTTOMLEFT", -8, -10)
-scroll:SetPoint("BOTTOMRIGHT", -30, 12)
+scroll:SetPoint("BOTTOMRIGHT", -30, 44)   -- leave room for the Update button
 
 content = CreateFrame("Frame", "ChatFilterXScrollChild", scroll)
 content:SetWidth(340)
@@ -724,6 +724,101 @@ local function MakeInterfaceDraggable()
     ForwardDrag(scroll)
 end
 Addon.MakeInterfaceDraggable = MakeInterfaceDraggable
+
+
+---------------------------------------------------------------------------
+-- Update button (bottom of the page) and its link popup, as in NameplatesX-Lite
+---------------------------------------------------------------------------
+local UPDATE_URL = "https://github.com/mlolweb/ChatFilter-X"
+
+local updateBtn = CreateFrame("Button", "ChatFilterXUpdateButton", panel, "UIPanelButtonTemplate")
+updateBtn:SetWidth(100)
+updateBtn:SetHeight(22)
+updateBtn:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -16, 16)
+updateBtn:SetText("Update")
+Addon.updateButton = updateBtn
+
+local updatePopup = CreateFrame("Frame", "ChatFilterXUpdateFrame", UIParent)
+updatePopup:SetWidth(400)
+updatePopup:SetHeight(140)
+updatePopup:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
+updatePopup:SetFrameStrata("FULLSCREEN_DIALOG")
+updatePopup:SetToplevel(true)
+updatePopup:SetMovable(true)
+updatePopup:EnableMouse(true)
+updatePopup:SetClampedToScreen(true)
+updatePopup:RegisterForDrag("LeftButton")
+updatePopup:SetBackdrop({
+    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+    tile = true, tileSize = 32, edgeSize = 32,
+    insets = { left = 11, right = 12, top = 12, bottom = 11 },
+})
+updatePopup:Hide()
+Addon.updatePopup = updatePopup
+
+local upTitle = updatePopup:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+upTitle:SetPoint("TOP", updatePopup, "TOP", 0, -18)
+upTitle:SetText("ChatFilterX")
+
+local upText = updatePopup:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+upText:SetPoint("TOP", upTitle, "BOTTOM", 0, -10)
+upText:SetText("Press Ctrl+C to copy:")
+
+local upEdit = CreateFrame("EditBox", "ChatFilterXUpdateEdit", updatePopup, "InputBoxTemplate")
+upEdit:SetWidth(340)
+upEdit:SetHeight(24)
+upEdit:SetPoint("TOP", upText, "BOTTOM", 0, -12)
+upEdit:SetAutoFocus(false)
+upEdit:SetMaxLetters(0)
+
+local upVersion = updatePopup:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+upVersion:SetPoint("BOTTOMRIGHT", updatePopup, "BOTTOMRIGHT", -20, 20)
+upVersion:SetJustifyH("RIGHT")
+local function VersionText()
+    return "v." .. ((GetAddOnMetadata and GetAddOnMetadata("ChatFilterX", "Version")) or "?")
+end
+upVersion:SetText(VersionText())
+
+local upClose = CreateFrame("Button", "ChatFilterXUpdateClose", updatePopup, "UIPanelButtonTemplate")
+upClose:SetWidth(100)
+upClose:SetHeight(22)
+upClose:SetPoint("BOTTOM", updatePopup, "BOTTOM", 0, 18)
+upClose:SetText("Close")
+upClose:SetScript("OnClick", function() updatePopup:Hide() end)
+
+updatePopup:SetScript("OnDragStart", function(self) self:StartMoving() end)
+updatePopup:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+updatePopup:EnableKeyboard(true)
+updatePopup:SetScript("OnKeyDown", function(self, key)
+    if key == "ESCAPE" then
+        self:Hide()
+    end
+end)
+updatePopup:SetScript("OnShow", function()
+    upVersion:SetText(VersionText())
+    upEdit:SetText(UPDATE_URL)
+    upEdit:SetFocus()
+    upEdit:HighlightText()
+end)
+upEdit:SetScript("OnTextChanged", function(self)
+    if self:GetText() ~= UPDATE_URL then
+        self:SetText(UPDATE_URL)   -- read-only
+    end
+    self:HighlightText()
+end)
+upEdit:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+upEdit:SetScript("OnMouseUp", function(self) self:HighlightText() end)
+upEdit:SetScript("OnEscapePressed", function() updatePopup:Hide() end)
+upEdit:SetScript("OnEnterPressed", function(self) self:HighlightText() end)
+
+updateBtn:SetScript("OnClick", function()
+    if updatePopup:IsShown() then
+        updatePopup:Hide()
+    else
+        updatePopup:Show()
+    end
+end)
 
 InterfaceOptions_AddCategory(panel)
 MakeInterfaceDraggable()
