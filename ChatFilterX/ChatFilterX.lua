@@ -21,20 +21,34 @@ local tconcat, tinsert, tremove = table.concat, table.insert, table.remove
 local floor = math.floor
 
 local PREFIX = "|cff88ccff[ChatFilterX]|r "
-local DB_VERSION = 2
+local DB_VERSION = 3
 local DEFAULT_TEXT = "LOD+boost, warmane+trade, is+recruiting, guild+latina"
 local DEFAULT_WINDOW = 30
 local MAX_WINDOW = 600
 local MAX_CHANNELS = 12
 local LOG_SIZE = 50
 
-local DEFAULT_FILTERS = {
+-- Defaults shipped before 2.1.0 (a saved button is only upgraded when its text matches one of these exactly).
+local OLD_DEFAULT_FILTERS = {
     ["icc 10"] = "icc10, icc 10, icc(10), icc (10), icc-10, LF+bane+run, bane run",
     ["icc 25"] = "icc25, icc 25, icc(25), icc (25), icc-25, LF+bane+run, bane run",
     ["rs"] = "rs10, rs25, rs 10, rs 25, rs(10), rs(25), rs (10), rs (25), rs-10, rs-25",
     ["toc"] = "toc10, toc25, togc10, togc25, toc 10, toc 25, togc 10, togc 25,toc(10), toc(25), togc(10), togc(25), toc (10), toc (25), togc (10), togc (25)",
     ["voa"] = "voa10, voa25, voa 10, voa 25, voa(10), voa(25), voa (10), voa (25), voa-10, voa-25, woa10, woa25, woa 10, woa 25, woa(10), woa(25), woa (10), woa (25), woa-10, woa-25",
 }
+
+-- Numbered forms are whole-word so "Flowers 10g" or "healers 10 man" are not hidden by "rs 10".
+local DEFAULT_FILTERS = {
+    ["icc 10"] = "=icc10, =icc 10, =icc(10), =icc (10), =icc-10, LF+bane+run, bane run",
+    ["icc 25"] = "=icc25, =icc 25, =icc(25), =icc (25), =icc-25, LF+bane+run, bane run",
+    ["rs"] = "=rs10, =rs25, =rs 10, =rs 25, =rs(10), =rs(25), =rs (10), =rs (25), =rs-10, =rs-25",
+    ["toc"] = "=toc10, =toc25, =togc10, =togc25, =toc 10, =toc 25, =togc 10, =togc 25, =toc(10), =toc(25), =togc(10), =togc(25), =toc (10), =toc (25), =togc (10), =togc (25)",
+    ["voa"] = "=voa10, =voa25, =voa 10, =voa 25, =voa(10), =voa(25), =voa (10), =voa (25), =voa-10, =voa-25, =woa10, =woa25, =woa 10, =woa 25, =woa(10), =woa(25), =woa (10), =woa (25), =woa-10, =woa-25",
+}
+local UPGRADE_TEXT = {}
+for key, old in pairs(OLD_DEFAULT_FILTERS) do
+    UPGRADE_TEXT[old] = DEFAULT_FILTERS[key]
+end
 
 local DEFAULT_CHANNELS = {
     { order = 1, name = "ICC 10", text = DEFAULT_FILTERS["icc 10"], on = false, scope = "ALL" },
@@ -45,9 +59,9 @@ local DEFAULT_CHANNELS = {
 }
 
 -- Channel scopes a button or the global list can be limited to.
-local SCOPES = { "ALL", "TRADE", "GLOBAL", "GENERAL", "SAY", "WHISPER" }
+local SCOPES = { "ALL", "TRADE", "GLOBAL", "GENERAL", "OTHER", "SAY", "WHISPER" }
 local SCOPE_LABEL = {
-    ALL = "All", TRADE = "Trade", GLOBAL = "Global", GENERAL = "General", SAY = "Say/Yell", WHISPER = "Whispers",
+    ALL = "All", TRADE = "Trade", GLOBAL = "Global", GENERAL = "General", OTHER = "LFG/Other", SAY = "Say/Yell", WHISPER = "Whispers",
 }
 Addon.SCOPES = SCOPES
 Addon.SCOPE_LABEL = SCOPE_LABEL
@@ -69,8 +83,11 @@ local GROUP_NAMES = {
 
 local ALLIANCE_LANG = { common = true, darnassian = true, dwarvish = true, gnomish = true, draenei = true }
 local HORDE_LANG = { orcish = true, gutterspeak = true, taurahe = true, troll = true, thalassian = true }
-local ALLIANCE_TAGS = { "[Common]", "[Darnassian]", "[Dwarvish]", "[Gnomish]", "[Draenei]" }
-local HORDE_TAGS = { "[Orcish]", "[Gutterspeak]", "[Taurahe]", "[Troll]", "[Thalassian]" }
+-- Raid target tokens typed in chat ({rt1}..{rt8}, {star}, {skull}, ...) are removed before matching.
+local RAID_ICONS = {
+    star = true, circle = true, diamond = true, triangle = true, moon = true,
+    square = true, cross = true, x = true, skull = true,
+}
 
 -- Lookalike characters folded to Latin letters during normalization.
 local LEET = { ["0"] = "o", ["1"] = "i", ["3"] = "e", ["4"] = "a", ["5"] = "s" }
@@ -116,6 +133,18 @@ local function Trim(s)
 end
 Addon.Trim = Trim
 
+-- Text shown in chat lines and tooltips: "|" would start a color/link code, so it is doubled.
+local function Esc(s)
+    return (gsub(tostring(s or ""), "|", "||"))
+end
+Addon.Esc = Esc
+
+local uidCounter = 0
+local function NewUid()
+    uidCounter = uidCounter + 1
+    return uidCounter
+end
+
 local function Print(msg)
     if DEFAULT_CHAT_FRAME then
         DEFAULT_CHAT_FRAME:AddMessage(PREFIX .. tostring(msg))
@@ -157,11 +186,27 @@ end
 ---------------------------------------------------------------------------
 -- Normalization
 ---------------------------------------------------------------------------
-local function StripCodes(s)
+local function IconSpace(word)
+    local w = lower(word)
+    if RAID_ICONS[w] or find(w, "^rt[1-8]$") then
+        return " "
+    end
+end
+
+local function IconJoin(word)
+    local w = lower(word)
+    if RAID_ICONS[w] or find(w, "^rt[1-8]$") then
+        return ""
+    end
+end
+
+-- join = true removes raid icon tokens without leaving a gap (catches "g{rt1}old").
+local function StripCodes(s, join)
     s = gsub(s, "|c%x%x%x%x%x%x%x%x", "")
     s = gsub(s, "|r", "")
     s = gsub(s, "|H.-|h(.-)|h", "%1")
     s = gsub(s, "|T.-|t", "")
+    s = gsub(s, "{(%w+)}", join and IconJoin or IconSpace)
     return s
 end
 
@@ -172,14 +217,40 @@ local function Clean(msg)
     return Trim(s)
 end
 
+-- Folds 0/1/3/4/5 to letters only when they sit between letters inside a word
+-- ("b00st", "w4rmane"); plain numbers and tokens like "1s" / "5s" / "icc10" stay as they are.
 local function LeetToken(tok)
-    if find(tok, "%a") then
-        tok = gsub(tok, "[01345]", LEET)
+    if not find(tok, "%a") or not find(tok, "[01345]") then
+        return tok
     end
-    return tok
+    local out, n, i = {}, #tok, 1
+    while i <= n do
+        local c = sub(tok, i, i)
+        if find(c, "[01345]") then
+            local j = i
+            while j < n and find(sub(tok, j + 1, j + 1), "[01345]") do
+                j = j + 1
+            end
+            local before = i > 1 and sub(tok, i - 1, i - 1) or ""
+            local after = j < n and sub(tok, j + 1, j + 1) or ""
+            if find(before, "^%a$") and find(after, "^%a$") then
+                for k = i, j do
+                    out[#out + 1] = LEET[sub(tok, k, k)]
+                end
+            else
+                out[#out + 1] = sub(tok, i, j)
+            end
+            i = j + 1
+        else
+            out[#out + 1] = c
+            i = i + 1
+        end
+    end
+    return tconcat(out)
 end
 
--- Joins runs of 3+ single characters separated by single spaces ("w t s" -> "wts").
+-- Joins runs of 3+ single characters (letters or digits) separated by single spaces
+-- ("w t s" -> "wts", "b 0 0 s t" -> "b00st").
 local function MergeSpaced(s)
     local toks, seps = {}, {}
     for sep, tok in gmatch(s, "(%s*)(%S+)") do
@@ -220,21 +291,22 @@ end
 
 -- Fully normalized form of a message (codes stripped, lookalikes and spacing folded).
 local function Normalize(msg)
-    local s = StripCodes(tostring(msg or ""))
+    local s = StripCodes(tostring(msg or ""), true)
     s = gsub(s, "[\208\209][\128-\191]", CYRILLIC)
     s = lower(s)
     s = gsub(s, "[@%$]", SYMBOLS)
     s = gsub(s, "[%.%-_%*'`~]", "")
     s = gsub(s, "%p", " ")
-    s = gsub(s, "%S+", LeetToken)
     s = MergeSpaced(s)
+    s = gsub(s, "%S+", LeetToken)
     s = FoldRepeats(s)
     s = gsub(s, "%s+", " ")
     return Trim(s)
 end
 
+-- Duplicate key: letters and digits only, so "ICC 10" and "ICC 25" stay different.
 local function DupKey(norm, clean)
-    local key = gsub(norm, "[^%a\128-\255]", "")
+    local key = gsub(norm, "[^%w\128-\255]", "")
     if key == "" then
         key = gsub(clean, "%s", "")
     end
@@ -382,11 +454,26 @@ local function CopyRow(row)
     }
 end
 
+-- Upgrades saved buttons whose rules are still exactly an old shipped default (custom text is never touched).
+local function UpgradeDefaults(db)
+    if type(db.channels) ~= "table" then
+        return
+    end
+    for i = 1, #db.channels do
+        local row = db.channels[i]
+        if type(row) == "table" and type(row.text) == "string" and UPGRADE_TEXT[row.text] then
+            row.text = UPGRADE_TEXT[row.text]
+        end
+    end
+end
+
 local function ReadDb()
     if type(ChatFilterXDB) ~= "table" then
         ChatFilterXDB = {}
     end
     local db = ChatFilterXDB
+    local oldVersion = tonumber(db.dbVersion) or 0
+    db.autoMute = nil
     if type(db.text) ~= "string" then
         db.text = DEFAULT_TEXT
     end
@@ -418,6 +505,9 @@ local function ReadDb()
         for i = 1, #DEFAULT_CHANNELS do
             db.channels[i] = CopyRow(DEFAULT_CHANNELS[i])
         end
+    end
+    if oldVersion < 3 then
+        UpgradeDefaults(db)
     end
     db.dbVersion = DB_VERSION
     return db
@@ -456,7 +546,7 @@ local function ApplyDb()
                 local text = tostring(row.text or "")
                 channels[#channels + 1] = {
                     order = order, name = name, text = text, on = row.on and true or false,
-                    scope = ValidScope(row.scope), rules = Parse(text),
+                    scope = ValidScope(row.scope), rules = Parse(text), uid = NewUid(),
                 }
             end
         end
@@ -474,15 +564,23 @@ local function AddTrusted(t, name)
     end
 end
 
+local trustedBuilt = nil
+local TRUST_DEBOUNCE = 5   -- seconds between rebuilds
+
 local function RebuildTrusted()
     local t = {}
+    local waiting = false
     if GetNumFriends and GetFriendInfo then
         for i = 1, (GetNumFriends() or 0) do
             AddTrusted(t, (GetFriendInfo(i)))
         end
     end
     if IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo then
-        for i = 1, (GetNumGuildMembers(true) or 0) do
+        local count = GetNumGuildMembers(true) or 0
+        if count == 0 then
+            waiting = true   -- roster not delivered yet: try again soon
+        end
+        for i = 1, count do
             AddTrusted(t, (GetGuildRosterInfo(i)))
         end
     end
@@ -497,7 +595,8 @@ local function RebuildTrusted()
         end
     end
     trusted = t
-    trustedDirty = false
+    trustedDirty = waiting
+    trustedBuilt = Now()
 end
 
 local function IsTrusted(name)
@@ -506,7 +605,10 @@ local function IsTrusted(name)
         return false
     end
     if trustedDirty then
-        RebuildTrusted()
+        local now = Now()
+        if trustedBuilt == nil or now - trustedBuilt >= TRUST_DEBOUNCE then
+            RebuildTrusted()
+        end
     end
     return trusted[key] == true
 end
@@ -524,14 +626,13 @@ end
 ---------------------------------------------------------------------------
 local playerLang = ""
 local enemyLang = HORDE_LANG
-local enemyTags = HORDE_TAGS
 local inDalaran = false
 
 local function RefreshPlace()
     if UnitFactionGroup and UnitFactionGroup("player") == "Horde" then
-        enemyLang, enemyTags = ALLIANCE_LANG, ALLIANCE_TAGS
+        enemyLang = ALLIANCE_LANG
     else
-        enemyLang, enemyTags = HORDE_LANG, HORDE_TAGS
+        enemyLang = HORDE_LANG
     end
     if GetDefaultLanguage then
         playerLang = lower(GetDefaultLanguage("player") or "")
@@ -540,20 +641,13 @@ local function RefreshPlace()
     inDalaran = GetRealZoneText and GetRealZoneText() == "Dalaran" or false
 end
 
-local function OppositeFaction(msg, language)
+-- Uses the language the client reports for the line (the message text never contains a language tag).
+local function OppositeFaction(language)
     if not cfg.hideOpposite or not inDalaran then
         return false
     end
     local lang = lower(language or "")
-    if lang ~= "" and lang ~= playerLang and enemyLang[lang] then
-        return true
-    end
-    for i = 1, #enemyTags do
-        if find(msg, enemyTags[i], 1, true) then
-            return true
-        end
-    end
-    return false
+    return lang ~= "" and lang ~= playerLang and enemyLang[lang] == true
 end
 
 ---------------------------------------------------------------------------
@@ -584,7 +678,7 @@ local function MessageScope(event, channelLine, channelName)
     elseif find(name, "^global") or find(name, "^world") then
         return "GLOBAL"
     end
-    return "CHANNEL"
+    return "OTHER"
 end
 
 local function ScopeCovers(scope, msgScope)
@@ -610,11 +704,17 @@ local function MaybeSweep(now)
     end
 end
 
-local function ThrottleKey(dupKey, clean, author)
-    if not find(clean, " ", 1, true) and type(author) == "string" and author ~= "" then
-        return lower(author) .. "\31" .. dupKey
+-- One key per sender, so a different player's identical line is never hidden.
+local function ThrottleKey(dupKey, author)
+    return (NameKey(author) or "?") .. "\31" .. dupKey
+end
+
+-- Very short replies ("ok", "lol", "inv") are never throttled.
+local function TooShortToThrottle(dupKey, clean)
+    if #dupKey <= 3 then
+        return true
     end
-    return dupKey
+    return not find(clean, " ", 1, true) and #dupKey <= 6
 end
 
 ---------------------------------------------------------------------------
@@ -622,9 +722,16 @@ end
 ---------------------------------------------------------------------------
 -- Returns blocked (bool), reason (string), kind (string) for one message.
 -- dry = true evaluates without touching throttle memory (used by the test box).
-local function Evaluate(event, msg, author, language, channelLine, channelName, dry)
+-- flags is the sender flag ("GM", "DEV", "AFK", ...). With the master switch off nothing is hidden.
+local function Evaluate(event, msg, author, language, channelLine, channelName, dry, flags)
     if NEVER_EVENTS[event] or type(msg) ~= "string" or msg == "" then
         return false, "always allowed channel"
+    end
+    if not cfg.enabled then
+        return false, "filters are turned off"
+    end
+    if flags == "GM" or flags == "DEV" then
+        return false, "GM / developer message"
     end
     if IsSelf(author) then
         return false, "your own message"
@@ -632,7 +739,7 @@ local function Evaluate(event, msg, author, language, channelLine, channelName, 
     if cfg.whitelist and IsTrusted(author) then
         return false, "friend / guild / group member"
     end
-    if OppositeFaction(msg, language) then
+    if OppositeFaction(language) then
         return true, "opposite faction (Dalaran)", "faction"
     end
     local now = Now()
@@ -642,21 +749,20 @@ local function Evaluate(event, msg, author, language, channelLine, channelName, 
     local isWhisper = event == "CHAT_MSG_WHISPER"
     local groupChan = event == "CHAT_MSG_CHANNEL" and (GroupChannelName(channelLine) or GroupChannelName(channelName))
     local useThrottle = cfg.throttleDupes and cfg.throttleWindow > 0 and not isWhisper and not groupChan
-    local tkey = ThrottleKey(dupKey, clean, author)
+        and not TooShortToThrottle(dupKey, clean)
+    local tkey = ThrottleKey(dupKey, author)
     if not dry then
         MaybeSweep(now)
     end
+    -- Fixed window: it starts when a line is first allowed and is not extended by hidden repeats.
     if useThrottle then
         local seen = recent[tkey]
         if seen and now - seen < cfg.throttleWindow then
-            if not dry then
-                recent[tkey] = now
-            end
             return true, "duplicate within " .. cfg.throttleWindow .. "s", "throttle"
         end
     end
-    if cfg.enabled and not (isWhisper and not cfg.filterWhispers) then
-        local scope = MessageScope(event, channelLine, channelName)
+    local scope = MessageScope(event, channelLine, channelName)
+    if not (isWhisper and not cfg.filterWhispers) then
         if ScopeCovers(cfg.globalScope, scope) then
             local label = FirstHit(spamlist, clean, norm)
             if label then
@@ -713,28 +819,35 @@ local function IsCombatLog(frame)
 end
 Addon.IsCombatLog = IsCombatLog
 
--- One decision per chat line: the filter runs once per chat frame, so cache by lineID.
-local lastLine, lastKey, lastTime, lastResult = nil, nil, nil, false
+-- One decision per chat line: the filter runs once for every chat frame that shows the event.
+-- The last line is remembered by lineID; when the client gives no usable lineID (nil / 0) the same
+-- text at the same moment counts as the same line only until the same chat frame asks again.
+local group = { key = nil, lineID = nil, time = nil, frames = {}, result = false }
 
-local function ChatEventFilter(frame, event, msg, author, language, channelLine, a5, a6, a7, a8, channelName, a10, lineID)
+local function ChatEventFilter(frame, event, msg, author, language, channelLine, a5, flags, a7, a8, channelName, a10, lineID)
     if IsCombatLog(frame) then
         return false
     end
     local key = tostring(event) .. "\31" .. tostring(author) .. "\31" .. tostring(msg)
     local now = Now()
-    if lineID ~= nil then
-        if lineID == lastLine and key == lastKey then
-            return lastResult
+    local hasId = type(lineID) == "number" and lineID ~= 0
+    if group.key == key then
+        if hasId then
+            if group.lineID == lineID then
+                group.frames[frame] = true
+                return group.result
+            end
+        elseif group.lineID == nil and group.time == now and not group.frames[frame] then
+            group.frames[frame] = true
+            return group.result
         end
-    elseif key == lastKey and now == lastTime then
-        return lastResult
     end
-    local blocked, reason, kind, button = Evaluate(event, msg, author, language, channelLine, channelName)
+    local blocked, reason, kind, button = Evaluate(event, msg, author, language, channelLine, channelName, false, flags)
     if blocked then
         Record(event, msg, author, channelName, reason, kind, button)
     end
-    lastLine, lastKey, lastTime, lastResult = lineID, key, now, blocked and true or false
-    return lastResult
+    group = { key = key, lineID = hasId and lineID or nil, time = now, frames = { [frame] = true }, result = blocked and true or false }
+    return group.result
 end
 Addon.ChatEventFilter = ChatEventFilter
 
@@ -780,14 +893,14 @@ local function ButtonTooltip(self)
         return
     end
     GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
-    GameTooltip:AddLine(ch.name, 1, 0.82, 0)
+    GameTooltip:AddLine(Esc(ch.name), 1, 0.82, 0)
     if ch.on then
         GameTooltip:AddLine("Allowed (green): matching lines are shown", 0.4, 1, 0.4)
     else
         GameTooltip:AddLine("Hidden (grey): matching lines are hidden", 0.7, 0.7, 0.7)
     end
     GameTooltip:AddLine("Channels: " .. (SCOPE_LABEL[ch.scope] or "All"), 1, 1, 1)
-    GameTooltip:AddLine("Rules: " .. (ch.text ~= "" and ch.text or "(none)"), 0.8, 0.8, 0.8, true)
+    GameTooltip:AddLine("Rules: " .. (ch.text ~= "" and Esc(ch.text) or "(none)"), 0.8, 0.8, 0.8, true)
     GameTooltip:AddLine("Hidden this session: " .. (stats.buttons[ch.name] or 0), 1, 1, 1)
     GameTooltip:AddLine("Click to toggle.", 0.5, 0.5, 0.5)
     GameTooltip:Show()
@@ -799,7 +912,11 @@ local function HideTooltip()
     end
 end
 
+local layoutWidth = nil
+local BAR_RISE = 30   -- bar sits above the chat tab row so it never covers chat lines
+
 -- Moves the bar to the given chat frame (or the selected one); hides it on Combat Log.
+-- The button rows are wrapped again when the frame's width differs from the last layout.
 local function AttachBar(frame)
     if not host then
         return
@@ -813,20 +930,24 @@ local function AttachBar(frame)
     if barFrame ~= frame or host:GetParent() ~= frame then
         host:SetParent(frame)
         host:ClearAllPoints()
-        host:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+        host:SetPoint("BOTTOMLEFT", frame, "TOPLEFT", 0, BAR_RISE)
         barFrame = frame
     end
     host:SetFrameStrata(frame:GetFrameStrata() or "LOW")
     host:SetFrameLevel((frame:GetFrameLevel() or 1) + 20)
     host:Show()
+    local w = frame:GetWidth()
+    if w and (layoutWidth == nil or math.abs(w - layoutWidth) > 2) then
+        RebuildButtons(frame)
+    end
 end
 Addon.AttachBar = AttachBar
 
-RebuildButtons = function()
+RebuildButtons = function(forFrame)
     if not DEFAULT_CHAT_FRAME then
         return
     end
-    local frame = SelectedChatFrame()
+    local frame = forFrame or SelectedChatFrame()
     if not host then
         host = CreateFrame("Frame", "ChatFilterXBar", UIParent)
         host:SetWidth(20)
@@ -901,7 +1022,7 @@ RebuildButtons = function()
                 row.on = not row.on
                 StoreChannels()
                 Paint(self, row.on)
-                Print((row.on and "Showing " or "Hiding ") .. row.name .. " messages.")
+                Print((row.on and "Showing " or "Hiding ") .. Esc(row.name) .. " messages.")
                 if GameTooltip and GameTooltip:IsOwned(self) then
                     ButtonTooltip(self)
                 end
@@ -949,6 +1070,7 @@ RebuildButtons = function()
     end
     host:SetWidth(math.max(20, maxX))
     host:SetHeight(barH)
+    layoutWidth = frame and frame:GetWidth() or nil
     AttachBar(frame)
 end
 Addon.RebuildButtons = RebuildButtons
@@ -976,6 +1098,11 @@ local function HookTabs()
         if f and f.HookScript then
             f:HookScript("OnShow", function(self)
                 if self == SelectedChatFrame() then
+                    AttachBar(self)
+                end
+            end)
+            f:HookScript("OnSizeChanged", function(self)
+                if self == barFrame and host and host:IsShown() then
                     AttachBar(self)
                 end
             end)
@@ -1089,7 +1216,7 @@ function ChatFilter:GetChannels()
     local out = {}
     for i = 1, #channels do
         local ch = channels[i]
-        out[i] = { index = i, order = ch.order, name = ch.name, text = ch.text, on = ch.on and true or false, scope = ch.scope }
+        out[i] = { index = i, uid = ch.uid, order = ch.order, name = ch.name, text = ch.text, on = ch.on and true or false, scope = ch.scope }
     end
     table.sort(out, function(a, b)
         if a.order == b.order then
@@ -1098,6 +1225,19 @@ function ChatFilter:GetChannels()
         return a.order < b.order
     end)
     return out
+end
+
+-- Current position of a button in the list (positions shift when a button is removed).
+function ChatFilter:IndexOfUid(uid)
+    if uid == nil then
+        return nil
+    end
+    for i = 1, #channels do
+        if channels[i].uid == uid then
+            return i
+        end
+    end
+    return nil
 end
 
 -- Saves only the channel scope of an existing button (scope button click).
@@ -1140,7 +1280,7 @@ local function CleanOrder(orderText)
 end
 
 function ChatFilter:SaveChannel(index, orderText, nameText, wordText, scope)
-    local name = gsub(Trim(nameText), "|", "")
+    local name = gsub(Trim(nameText), "[|%c]", "")
     if name == "" then
         if index and channels[index] then
             tremove(channels, index)
@@ -1165,7 +1305,7 @@ function ChatFilter:SaveChannel(index, orderText, nameText, wordText, scope)
         if #channels >= MAX_CHANNELS then
             return "full"
         end
-        channels[#channels + 1] = { order = order, name = name, text = text, on = false, scope = ValidScope(scope), rules = Parse(text) }
+        channels[#channels + 1] = { order = order, name = name, text = text, on = false, scope = ValidScope(scope), rules = Parse(text), uid = NewUid() }
     end
     StoreChannels()
     RebuildButtons()
@@ -1192,25 +1332,42 @@ function ChatFilter:ResetDefaults()
     RebuildButtons()
 end
 
--- Dry run through the live pipeline (Trade channel line from a stranger).
-function ChatFilter:Test(text, event, channelName)
+-- Dry run through the live pipeline: the line is tried as a stranger's message in every channel type.
+local TEST_PLACES = {
+    { "TRADE", "CHAT_MSG_CHANNEL", "Trade - City" },
+    { "GLOBAL", "CHAT_MSG_CHANNEL", "Global" },
+    { "GENERAL", "CHAT_MSG_CHANNEL", "General - City" },
+    { "OTHER", "CHAT_MSG_CHANNEL", "LookingForGroup" },
+    { "SAY", "CHAT_MSG_SAY", nil },
+    { "WHISPER", "CHAT_MSG_WHISPER", nil },
+}
+
+function ChatFilter:Test(text)
     text = gsub(tostring(text or ""), "||", "|")
     if Trim(text) == "" then
         return false, "Type a chat line first."
     end
-    event = event or "CHAT_MSG_CHANNEL"
-    channelName = channelName or "Trade - City"
     local saved = cfg.enabled
     cfg.enabled = true
-    local blocked, reason = Evaluate(event, text, "ChatFilterXTest", "", "2. " .. channelName, channelName, true)
-    cfg.enabled = saved
-    if blocked then
-        if not saved and (find(reason, "^global") or find(reason, "^button")) then
-            return true, "BLOCKED by " .. reason .. " (master switch is off, so it is shown right now)"
+    local where, firstReason = {}, nil
+    for i = 1, #TEST_PLACES do
+        local p = TEST_PLACES[i]
+        local line = p[3] and ("2. " .. p[3]) or ""
+        local blocked, reason = Evaluate(p[2], text, "ChatFilterXTest", "", line, p[3] or "", true)
+        if blocked then
+            where[#where + 1] = SCOPE_LABEL[p[1]]
+            firstReason = firstReason or reason
         end
-        return true, "BLOCKED by " .. reason
     end
-    return false, "ALLOWED (" .. reason .. ")"
+    cfg.enabled = saved
+    if #where > 0 then
+        local msg = "BLOCKED by " .. firstReason .. " [" .. (#where == #TEST_PLACES and "all channels" or tconcat(where, ", ")) .. "]"
+        if not saved then
+            msg = msg .. " (filters are off, so it is shown right now)"
+        end
+        return true, msg
+    end
+    return false, "ALLOWED (no rule matched in any channel)"
 end
 
 function ChatFilter:GetLog()
@@ -1254,18 +1411,32 @@ function ChatFilter:StatsLines()
     return lines
 end
 
+-- Button names are percent-encoded in exports (";" "%" "|" and control characters), so any name survives.
+local function EncodeName(s)
+    return (gsub(s, "[;%%%c|]", function(c)
+        return format("%%%02X", string.byte(c))
+    end))
+end
+
+local function DecodeName(s)
+    return (gsub(s, "%%(%x%x)", function(h)
+        return string.char(tonumber(h, 16))
+    end))
+end
+
 function ChatFilter:Export()
     local db = Db()
-    local lines = { "ChatFilterX export v2", "global=" .. (db.text or ""), "globalscope=" .. cfg.globalScope }
+    local lines = { "ChatFilterX export v3", "global=" .. (db.text or ""), "globalscope=" .. cfg.globalScope }
     local list = self:GetChannels()
     for i = 1, #list do
         local c = list[i]
-        lines[#lines + 1] = format("button=%d;%s;%s;%d;%s", c.order, c.name, c.scope, c.on and 1 or 0, c.text)
+        lines[#lines + 1] = format("button2=%d;%s;%s;%d;%s", c.order, EncodeName(c.name), c.scope, c.on and 1 or 0, c.text)
     end
     return tconcat(lines, "\n")
 end
 
 -- Import replaces the global list and (if any button lines exist) all buttons.
+-- Understands the current format (button2=, encoded names) and older exports (button=, plain names).
 function ChatFilter:Import(text)
     text = gsub(tostring(text or ""), "||", "|")
     local global, gscope
@@ -1274,13 +1445,21 @@ function ChatFilter:Import(text)
         line = Trim(line)
         local g = match(line, "^global=(.*)$")
         local gs = match(line, "^globalscope=(.*)$")
-        local o, n, s, on, t = match(line, "^button=(%d+);([^;]*);([^;]*);([01]);(.*)$")
+        local o, n, s, on, t = match(line, "^button2=(%d+);([^;]*);([^;]*);([01]);(.*)$")
+        local encoded = true
+        if not o then
+            o, n, s, on, t = match(line, "^button=(%d+);([^;]*);([^;]*);([01]);(.*)$")
+            encoded = false
+        end
         if g then
             global = g
         elseif gs then
             gscope = gs
-        elseif o and Trim(n) ~= "" and #rows < MAX_CHANNELS then
-            rows[#rows + 1] = { order = tonumber(o), name = Trim(n), scope = ValidScope(s), on = on == "1", text = t }
+        elseif o and #rows < MAX_CHANNELS then
+            local name = Trim(gsub(encoded and DecodeName(n) or n, "[|%c]", ""))
+            if name ~= "" then
+                rows[#rows + 1] = { order = tonumber(o), name = name, scope = ValidScope(s), on = on == "1", text = t }
+            end
         end
     end
     if not global and #rows == 0 then
@@ -1318,16 +1497,42 @@ local function OpenOptions()
 end
 Addon.OpenOptions = OpenOptions
 
+-- Asks before wiping rules and buttons (used by /cfx reset and the Defaults button).
+if StaticPopupDialogs then
+    StaticPopupDialogs["ChatFilterX_CONFIRM_RESET"] = {
+        text = "ChatFilterX: restore the default rules and buttons? Your current rules and buttons will be replaced.",
+        button1 = YES or "Yes",
+        button2 = NO or "No",
+        OnAccept = function()
+            ChatFilter:ResetDefaults()
+            Print("settings restored to defaults.")
+            if Addon.RefreshWidgets then
+                Addon.RefreshWidgets(true)
+            end
+        end,
+        timeout = 0,
+        whileDead = 1,
+        hideOnEscape = 1,
+        preferredIndex = 3,
+    }
+end
+
+function Addon.ConfirmReset()
+    if StaticPopup_Show then
+        StaticPopup_Show("ChatFilterX_CONFIRM_RESET")
+    end
+end
+
 local function Help()
     Print("commands:")
     local lines = {
         "/cfx - open options",
-        "/cfx on | off - master filter switch",
+        "/cfx on | off - turn all filtering on or off (rules, buttons, duplicates, Dalaran)",
         "/cfx add <rule> - add a rule to the global list",
-        "/cfx test <text> - test a chat line",
+        "/cfx test <text> - test a chat line in every channel type",
         "/cfx log - show recently hidden lines",
         "/cfx stats - session counters",
-        "/cfx reset - restore defaults",
+        "/cfx reset - restore defaults (asks first)",
     }
     for i = 1, #lines do
         DEFAULT_CHAT_FRAME:AddMessage("  " .. lines[i])
@@ -1342,13 +1547,13 @@ function Addon.Slash(input)
         OpenOptions()
     elseif cmd == "on" or cmd == "off" then
         ChatFilter:SetEnabled(cmd == "on")
-        Print("chat filters " .. (cmd == "on" and "enabled." or "disabled."))
+        Print("chat filters " .. (cmd == "on" and "enabled." or "disabled (nothing is hidden)."))
         if Addon.OnReady then
             Addon.OnReady()
         end
     elseif cmd == "add" then
         if ChatFilter:AddRule(rest) then
-            Print("added rule: " .. rest .. " (" .. #spamlist .. " global rules)")
+            Print("added rule: " .. Esc(rest) .. " (" .. #spamlist .. " global rules)")
             if Addon.OnReady then
                 Addon.OnReady()
             end
@@ -1357,7 +1562,7 @@ function Addon.Slash(input)
         end
     elseif cmd == "test" then
         local _, result = ChatFilter:Test(rest)
-        Print(result)
+        Print(Esc(result))
     elseif cmd == "log" then
         local entries = ChatFilter:GetLog()
         if #entries == 0 then
@@ -1366,21 +1571,17 @@ function Addon.Slash(input)
             Print("last " .. math.min(#entries, 15) .. " hidden lines (newest first):")
             for i = 1, math.min(#entries, 15) do
                 local e = entries[i]
-                DEFAULT_CHAT_FRAME:AddMessage(format("  |cff9a9a9a%s [%s] %s:|r %s |cffff8080(%s)|r", e.time, e.channel, e.sender, e.text, e.reason))
+                DEFAULT_CHAT_FRAME:AddMessage(format("  |cff9a9a9a%s [%s] %s:|r %s |cffff8080(%s)|r", e.time, Esc(e.channel), Esc(e.sender), Esc(e.text), Esc(e.reason)))
             end
         end
     elseif cmd == "stats" then
         local lines = ChatFilter:StatsLines()
-        Print(lines[1])
+        Print(Esc(lines[1]))
         for i = 2, #lines do
-            DEFAULT_CHAT_FRAME:AddMessage(lines[i])
+            DEFAULT_CHAT_FRAME:AddMessage(Esc(lines[i]))
         end
     elseif cmd == "reset" then
-        ChatFilter:ResetDefaults()
-        Print("settings restored to defaults.")
-        if Addon.OnReady then
-            Addon.OnReady()
-        end
+        Addon.ConfirmReset()
     else
         Help()
     end

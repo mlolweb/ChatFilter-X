@@ -9,7 +9,7 @@ Hides gold/boost/recruiting spam and duplicate lines, while never touching messa
 
 ***
 *   **Author:** Sorcher @ Icecrown
-*   **Version:** 2.0.0
+*   **Version:** 2.1.0
 *   **SavedVariables:** `ChatFilterXDB` (account-wide)
 ***
 
@@ -24,7 +24,7 @@ Hides gold/boost/recruiting spam and duplicate lines, while never touching messa
 *   <span style="color:#3598DB;">**Smart matching.**</span> Color codes and item links are stripped, and spam tricks are folded before matching: `W.T.S`, `w t s`, `boooost`, `w4rmane`, Cyrillic lookalike letters.
 *   <span style="color:#3598DB;">**Whitelist.**</span> Your own messages, guild, officer, party, raid and battleground chat are never filtered, and nothing from friends, guild members, party or raid members is hidden (toggle, on by default).
 *   <span style="color:#3598DB;">**Whisper filtering.**</span> Whispers from strangers go through the same rules (toggle).
-*   <span style="color:#3598DB;">**Duplicate throttle.**</span> Hides repeats of the same line within a configurable window (0-600 s, default 30 s). Numbers, punctuation and spacing are ignored, so tweaked copies count as duplicates.
+*   <span style="color:#3598DB;">**Duplicate throttle.**</span> Hides repeats of the same line from the same player within a configurable window (0-600 s, default 30 s; the window starts at the first copy). Punctuation and spacing are ignored, numbers count, and very short replies are never throttled.
 *   <span style="color:#3598DB;">**Opposite faction in Dalaran.**</span> Hides chat in the other faction's languages while in Dalaran.
 *   <span style="color:#3598DB;">**Tools.**</span> Blocked-message log (last 50), session stats, a test box that runs any line through the live filters, and plain-text export/import.
 
@@ -45,13 +45,13 @@ Matching is case-insensitive. Words of 3 characters or less (`is`, `lf`, `wts`) 
 
 ## Settings (Esc > Interface > AddOns > ChatFilterX)
 
-*   **Enable chat filters** - master switch for the global list and buttons.
-*   **Global filter list** - **Edit list..** opens a multi-line editor; **Channels** limits the list to All, Trade, Global, General, Say/Yell or Whispers.
+*   **Enable chat filters** - master switch: when off, nothing is hidden (global list, buttons, duplicate throttle and Dalaran hiding all pause).
+*   **Global filter list** - **Edit list..** opens a multi-line editor; **Channels** limits the list to All, Trade, Global, General, LFG/Other, Say/Yell or Whispers.
 *   **Hide opposite faction in Dalaran**, **Never filter friends, guild, party and raid**, **Filter whispers from strangers**.
 *   **Chat buttons** - order, name, **Filter..** (rules), channel scope, **Save**. Clear the name and Save to remove a button.
 *   **Throttle duplicated messages** + duplicate window slider.
 *   **Tools** - test box, **Log**, **Stats**, **Export**, **Import**.
-*   **Defaults** - restores default rules and buttons with filters enabled.
+*   **Defaults** - restores default rules and buttons with filters enabled (asks for confirmation first).
 
 ## Slash commands
 

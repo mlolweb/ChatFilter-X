@@ -237,7 +237,7 @@ local popupEdit = CreateFrame("EditBox", "ChatFilterXPopupEdit", popupScroll)
 popupEdit:SetMultiLine(true)
 popupEdit:SetAutoFocus(false)
 popupEdit:SetFontObject(ChatFontNormal)
-popupEdit:SetMaxLetters(8000)
+popupEdit:SetMaxLetters(0)   -- no limit: a full 50-line log and large exports must fit
 popupEdit:SetWidth(390)
 popupEdit:SetHeight(200)
 popupEdit:SetTextColor(1, 1, 1)
@@ -261,23 +261,19 @@ editBg:SetScript("OnMouseDown", function()
     popupEdit:SetFocus()
 end)
 
-local escapeBtn = CreateFrame("Button", "ChatFilterXPopupEscape", UIParent)
-escapeBtn:SetScript("OnClick", function()
-    if popup:IsShown() then
-        popupEdit:ClearFocus()
-        popup:Hide()
+-- Esc closes the popup through the game's own special-frame list; no key bindings are touched.
+local function RegisterSpecial(name)
+    if type(UISpecialFrames) ~= "table" then
+        return
     end
-end)
-popup:SetScript("OnShow", function()
-    if not InCombatLockdown() then
-        SetOverrideBindingClick(escapeBtn, true, "ESCAPE", "ChatFilterXPopupEscape")
+    for i = 1, #UISpecialFrames do
+        if UISpecialFrames[i] == name then
+            return
+        end
     end
-end)
-popup:SetScript("OnHide", function()
-    if not InCombatLockdown() then
-        ClearOverrideBindings(escapeBtn)
-    end
-end)
+    table.insert(UISpecialFrames, name)
+end
+RegisterSpecial("ChatFilterXPopup")
 
 local popupCancel = SmallButton(popup, nil, "Close", 80)
 popupCancel:SetPoint("BOTTOMLEFT", 16, 16)
@@ -350,7 +346,7 @@ FlowStart(content)
 SectionHeader("Chat filter")
 
 widgets.enable = OptionCheck("ChatFilterXEnable", "Enable chat filters",
-    "Master switch for the global list and chat buttons.",
+    "Master switch: when off, nothing is hidden (global list, buttons, duplicate throttle and Dalaran hiding all pause).",
     function(on) CF():SetEnabled(on) end)
 
 local _, globalDesc = OptionLabel("Global filter list", "Lines matching any rule are hidden. " .. RULE_HINT)
@@ -402,20 +398,25 @@ widgets.whispers = OptionCheck("ChatFilterXWhispers", "Filter whispers from stra
 
 SectionHeader("Chat buttons")
 local _, buttonsDesc = OptionLabel("Buttons on the chat tabs",
-    "Order, name, Filter.. (rules), channel scope, then Save. Grey button = matches hidden, green = shown. Clear the name and Save to remove.")
+    "Order, name, Filter.. (rules), channel scope, then Save (or Okay to save every row; Cancel drops unsaved edits). Grey button = matches hidden, green = shown. Clear the name and Save to remove.")
 local rowPool = {}
 
+-- Each row keeps its own unsaved edits (name, order, rules, scope) until Save / Okay (saved) or Cancel (dropped).
 local function SaveChatRow(holder)
     local api = CF()
-    local status = api:SaveChannel(holder.index, holder.order:GetText(), holder.name:GetText(), holder.filterText or "", holder.scope)
+    local nameText = holder.name:GetText() or ""
+    local index = holder.uid and api:IndexOfUid(holder.uid) or nil
+    local status = api:SaveChannel(index, holder.order:GetText(), nameText, holder.filterText or "", holder.scope)
     holder.order:ClearFocus()
     holder.name:ClearFocus()
     if status == "saved" then
-        Print((holder.name:GetText() or "") .. " filter saved.")
+        holder.dirty = false
+        Print(Addon.Esc(nameText) .. " filter saved.")
     elseif status == "deleted" then
+        holder.dirty = false
         Print("chat button removed.")
     elseif status == "need" then
-        Print("enter a name.")
+        Print("enter a name (what you typed is kept).")
     elseif status == "full" then
         Print("12 chat buttons max.")
     end
@@ -449,8 +450,15 @@ local function CreateChannelRow(i)
         orderEdit:ClearFocus()
         nameEdit:ClearFocus()
     end
+    local function markDirty()
+        if not holder.loading then
+            holder.dirty = true
+        end
+    end
     orderEdit:SetScript("OnEscapePressed", clearFocus)
     nameEdit:SetScript("OnEscapePressed", clearFocus)
+    orderEdit:SetScript("OnTextChanged", markDirty)
+    nameEdit:SetScript("OnTextChanged", markDirty)
     orderEdit:SetScript("OnEnterPressed", function() SaveChatRow(holder) end)
     nameEdit:SetScript("OnEnterPressed", function() SaveChatRow(holder) end)
     filterBtn:SetScript("OnClick", function()
@@ -461,21 +469,19 @@ local function CreateChannelRow(i)
         local label = nameEdit:GetText() or ""
         OpenPopup("button", "Filter: " .. (label ~= "" and label or "new button"), RULE_HINT, text, function(newText)
             holder.filterText = newText
+            holder.dirty = true
             SaveChatRow(holder)
         end)
     end)
     scopeBtn:SetScript("OnClick", function()
         holder.scope = CF():NextScope(holder.scope)
         scopeBtn:SetText(CF():ScopeLabel(holder.scope))
-        -- Existing buttons keep the new scope right away; a new (unsaved) row keeps it until Save.
-        if holder.index then
-            CF():SetChannelScope(holder.index, holder.scope)
-        end
+        holder.dirty = true   -- kept until Save / Okay
     end)
     scopeBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Channel scope")
-        GameTooltip:AddLine("Click to cycle: All, Trade, Global, General, Say/Yell, Whispers. Press Save to keep it.", 1, 1, 1, true)
+        GameTooltip:AddLine("Click to cycle: All, Trade, Global, General, LFG/Other, Say/Yell, Whispers. Press Save (or Okay) to keep it.", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     scopeBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -494,7 +500,7 @@ local lowerLast
 FlowStart(lower)
 SectionHeader("Anti-spam")
 widgets.throttle = OptionCheck("ChatFilterXThrottle", "Throttle duplicated messages",
-    "Hides repeats of the same line (numbers, punctuation and spacing ignored) inside the time window. One-word lines only count per player. Whispers and group channels are not throttled.",
+    "Hides repeats of the same line from the same player for the time window (the window starts at the first copy). Punctuation and spacing are ignored, numbers count. Very short replies, whispers and group channels are never throttled.",
     function(on) CF():SetThrottleDupes(on) end)
 
 -- OptionsSliderTemplate draws its label above the bar, so leave room for it.
@@ -516,7 +522,7 @@ end)
 widgets.slider = slider
 
 SectionHeader("Tools")
-OptionLabel("Test a chat line", "Runs the line through the live filters as a Trade message from a stranger.")
+OptionLabel("Test a chat line", "Runs the line through the live filters as a message from a stranger in every channel type and shows where it would be hidden.")
 local testEdit = CreateFrame("EditBox", "ChatFilterXTestEdit", lower, "InputBoxTemplate")
 testEdit:SetAutoFocus(false)
 testEdit:SetHeight(20)
@@ -569,8 +575,8 @@ importBtn:SetScript("OnClick", function()
     OpenPopup("import", "Import", "Paste ChatFilterX export text. Replaces the global list and, if included, all buttons.", "", function(text)
         local ok, msg = CF():Import(text)
         Print(msg)
-        if ok and Addon.OnReady then
-            Addon.OnReady()
+        if ok and Addon.RefreshWidgets then
+            Addon.RefreshWidgets(true)
         end
     end)
 end)
@@ -604,8 +610,22 @@ local function SizeSections()
     end
 end
 
-LayoutChannelRows = function()
-    local list = CF():GetChannels() or {}
+-- force = true drops every unsaved row edit and reloads the rows from the saved settings.
+LayoutChannelRows = function(force)
+    local api = CF()
+    local pending = {}
+    if not force then
+        for i = 1, #rowPool do
+            local r = rowPool[i]
+            if r:IsShown() and r.dirty then
+                pending[r.uid or "new"] = {
+                    order = r.order:GetText(), name = r.name:GetText(),
+                    filterText = r.filterText, scope = r.scope,
+                }
+            end
+        end
+    end
+    local list = api:GetChannels() or {}
     local n = #list
     if n < 12 then
         n = n + 1
@@ -619,12 +639,24 @@ LayoutChannelRows = function()
             rowPool[i] = row
         end
         local data = list[i]
-        row.index = data.index
-        row.filterText = data.text or ""
-        row.scope = data.scope or "ALL"
-        row.scopeBtn:SetText(CF():ScopeLabel(row.scope))
-        row.order:SetText((data.order == nil or data.order == "") and "" or tostring(data.order))
-        row.name:SetText(data.name or "")
+        local p = pending[data.uid or "new"]
+        row.uid = data.uid
+        row.loading = true
+        if p then
+            row.filterText = p.filterText or ""
+            row.scope = p.scope or "ALL"
+            row.order:SetText(p.order or "")
+            row.name:SetText(p.name or "")
+            row.dirty = true
+        else
+            row.filterText = data.text or ""
+            row.scope = data.scope or "ALL"
+            row.order:SetText((data.order == nil or data.order == "") and "" or tostring(data.order))
+            row.name:SetText(data.name or "")
+            row.dirty = false
+        end
+        row.loading = false
+        row.scopeBtn:SetText(api:ScopeLabel(row.scope))
         row:ClearAllPoints()
         row:SetPoint("LEFT", content, "LEFT", 8, 0)
         row:SetPoint("RIGHT", content, "RIGHT", -4, 0)
@@ -634,6 +666,7 @@ LayoutChannelRows = function()
     end
     for i = n + 1, #rowPool do
         rowPool[i]:Hide()
+        rowPool[i].dirty = false
     end
     lower:ClearAllPoints()
     lower:SetPoint("LEFT", content, "LEFT", 0, 0)
@@ -643,14 +676,15 @@ LayoutChannelRows = function()
 end
 Addon.LayoutChannelRows = LayoutChannelRows
 
-UpdateLayout = function()
+UpdateLayout = function(force)
     FitContentWidth()
     ApplyTextWidths()
-    LayoutChannelRows()
+    LayoutChannelRows(force)
     SizeSections()
 end
 
-local function RefreshWidgets()
+local function RefreshWidgets(force)
+    force = force == true
     local api = CF()
     refreshing = true
     widgets.enable:SetChecked(api:IsEnabled())
@@ -662,48 +696,38 @@ local function RefreshWidgets()
     _G[slider:GetName() .. "Text"]:SetText("Duplicate window: " .. api:GetThrottleWindow() .. "s")
     refreshing = false
     RefreshSummary()
-    UpdateLayout()
+    UpdateLayout(force)
 end
 Addon.widgets = widgets
 
-panel.refresh = RefreshWidgets
-panel.cancel = RefreshWidgets
-panel.default = function()
-    CF():ResetDefaults()
-    RefreshWidgets()
-end
-
+-- Okay saves every row that has unsaved edits; Cancel drops them; closing the window by itself changes nothing.
 local function CommitChannelRows()
     local api = CF()
-    if not api or not rowPool then
+    if not api then
         return
     end
-    local changed = false
     for i = 1, #rowPool do
         local row = rowPool[i]
-        if row:IsShown() then
+        if row:IsShown() and row.dirty then
             local name = string.gsub(row.name:GetText() or "", "^%s*(.-)%s*$", "%1")
-            if row.index then
-                if name ~= "" then
-                    api:SaveChannel(row.index, row.order:GetText(), name, row.filterText or "", row.scope)
-                    changed = true
+            if name ~= "" then
+                local index = row.uid and api:IndexOfUid(row.uid) or nil
+                if row.uid == nil or index then
+                    api:SaveChannel(index, row.order:GetText(), name, row.filterText or "", row.scope)
                 end
-            elseif name ~= "" then
-                api:SaveChannel(nil, row.order:GetText(), name, row.filterText or "", row.scope)
-                changed = true
             end
+            row.dirty = false
         end
     end
-    if changed then
-        LayoutChannelRows()
-    end
+    LayoutChannelRows(true)
 end
 
-panel:SetScript("OnShow", RefreshWidgets)
--- Closing the settings (Okay, Cancel, Escape) commits edits that were not saved with the row's Save button.
-panel:SetScript("OnHide", function()
-    CommitChannelRows()
-end)
+panel.refresh = function() RefreshWidgets(false) end
+panel.okay = CommitChannelRows
+panel.cancel = function() RefreshWidgets(true) end
+panel.default = function() Addon.ConfirmReset() end
+
+panel:SetScript("OnShow", function() RefreshWidgets(false) end)
 panel:SetScript("OnSizeChanged", function()
     if panel:IsShown() then
         UpdateLayout()
@@ -819,12 +843,7 @@ upClose:SetScript("OnClick", function() updatePopup:Hide() end)
 
 updatePopup:SetScript("OnDragStart", function(self) self:StartMoving() end)
 updatePopup:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-updatePopup:EnableKeyboard(true)
-updatePopup:SetScript("OnKeyDown", function(self, key)
-    if key == "ESCAPE" then
-        self:Hide()
-    end
-end)
+RegisterSpecial("ChatFilterXUpdateFrame")   -- Esc closes it; no keyboard capture
 updatePopup:SetScript("OnShow", function()
     upVersion:SetText(VersionText())
     upEdit:SetText(UPDATE_URL)
