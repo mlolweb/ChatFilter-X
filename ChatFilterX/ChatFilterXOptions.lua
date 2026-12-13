@@ -6,10 +6,10 @@
 
 local Addon = ChatFilterX
 local refreshing = false
-local yCursor = 0
 local content
 local LayoutChannelRows
 local widgets = {}
+local UpdateLayout
 
 local function CF()
     return Addon and Addon.ChatFilter
@@ -29,48 +29,87 @@ end
 
 ---------------------------------------------------------------------------
 -- Layout helpers
+-- Every element is anchored vertically to the BOTTOM of the element above it,
+-- so wrapped text always gets its real height (GetStringHeight is unreliable
+-- before the panel is shown). Text is anchored LEFT and RIGHT to its container
+-- so it wraps instead of running past the scroll frame.
 ---------------------------------------------------------------------------
-local function SectionHeader(text)
-    yCursor = yCursor - 14
-    local fs = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    fs:SetPoint("TOPLEFT", 8, yCursor)
-    fs:SetText(text)
-    yCursor = yCursor - 16
-    local line = content:CreateTexture(nil, "ARTWORK")
-    line:SetTexture("Interface\\Buttons\\WHITE8X8")
-    line:SetVertexColor(0.4, 0.4, 0.45, 0.6)
-    line:SetHeight(1)
-    line:SetPoint("TOPLEFT", 8, yCursor)
-    line:SetPoint("TOPRIGHT", content, "TOPRIGHT", -24, yCursor)
-    yCursor = yCursor - 10
+local flowParent, flowPrev
+
+local function FlowStart(parent)
+    flowParent, flowPrev = parent, nil
+end
+
+local function FlowBelow(obj, left, right, gap)
+    obj:ClearAllPoints()
+    obj:SetPoint("LEFT", flowParent, "LEFT", left, 0)
+    if right then
+        obj:SetPoint("RIGHT", flowParent, "RIGHT", right, 0)
+    end
+    if flowPrev then
+        obj:SetPoint("TOP", flowPrev, "BOTTOM", 0, -(gap or 6))
+    else
+        obj:SetPoint("TOP", flowParent, "TOP", 0, -4)
+    end
+    flowPrev = obj
+    return obj
+end
+
+local function WrapText(fs)
+    fs:SetJustifyH("LEFT")
+    if fs.SetWordWrap then
+        fs:SetWordWrap(true)
+    end
+    if fs.SetNonSpaceWrap then
+        fs:SetNonSpaceWrap(false)
+    end
     return fs
 end
 
+local function SectionHeader(text)
+    local fs = flowParent:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    fs:SetText(text)
+    FlowBelow(fs, 8, -8, 14)
+    local line = flowParent:CreateTexture(nil, "ARTWORK")
+    line:SetTexture("Interface\\Buttons\\WHITE8X8")
+    line:SetVertexColor(0.4, 0.4, 0.45, 0.6)
+    line:SetHeight(1)
+    FlowBelow(line, 8, -8, 3)
+    return fs
+end
+
+-- Bold label with a grey description below it.
 local function OptionLabel(title, desc)
-    local t = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    t:SetPoint("TOPLEFT", 12, yCursor)
+    local t = flowParent:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     t:SetText(title)
-    yCursor = yCursor - 14
-    local d = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    d:SetWidth(360)
-    d:SetJustifyH("LEFT")
-    d:SetPoint("TOPLEFT", 12, yCursor)
-    d:SetText(desc or "")
-    local h = d:GetStringHeight() or 12
-    if h < 12 then
-        h = 12
+    FlowBelow(t, 12, -8, 10)
+    local d
+    if desc and desc ~= "" then
+        d = WrapText(flowParent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall"))
+        d:SetText(desc)
+        FlowBelow(d, 12, -8, 3)
     end
-    yCursor = yCursor - h - 6
     return t, d
 end
 
--- Checkbox with its label on the right and a short grey description below.
+-- Checkbox with its label on the right and a grey description below.
 local function OptionCheck(name, title, desc, onClick)
-    local check = CreateFrame("CheckButton", name, content, "InterfaceOptionsCheckButtonTemplate")
-    check:SetPoint("TOPLEFT", 8, yCursor)
+    local check = CreateFrame("CheckButton", name, flowParent, "InterfaceOptionsCheckButtonTemplate")
+    check:SetWidth(26)
+    check:SetHeight(26)
+    FlowBelow(check, 8, nil, 6)
     local label = _G[check:GetName() .. "Text"]
     if label then
         label:SetText(title)
+        label:ClearAllPoints()
+        label:SetPoint("LEFT", check, "RIGHT", 0, 1)
+        label:SetPoint("RIGHT", flowParent, "RIGHT", -8, 0)
+        WrapText(label)
+    end
+    if desc and desc ~= "" then
+        local d = WrapText(flowParent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall"))
+        d:SetText(desc)
+        FlowBelow(d, 34, -8, 0)
     end
     check:SetScript("OnClick", function(self)
         if refreshing then
@@ -78,19 +117,6 @@ local function OptionCheck(name, title, desc, onClick)
         end
         onClick(self:GetChecked() and true or false)
     end)
-    yCursor = yCursor - 26
-    if desc and desc ~= "" then
-        local d = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-        d:SetWidth(340)
-        d:SetJustifyH("LEFT")
-        d:SetPoint("TOPLEFT", 40, yCursor + 4)
-        d:SetText(desc)
-        local h = d:GetStringHeight() or 12
-        if h < 12 then
-            h = 12
-        end
-        yCursor = yCursor - h - 4
-    end
     return check
 end
 
@@ -114,18 +140,29 @@ local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
 title:SetPoint("TOPLEFT", 16, -16)
 title:SetText("ChatFilterX")
 
-local subtitle = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+local subtitle = WrapText(panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"))
 subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+subtitle:SetPoint("RIGHT", panel, "RIGHT", -24, 0)
 subtitle:SetText("Chat spam filters with custom rules and chat buttons. /cfx help for commands.")
 
 local scroll = CreateFrame("ScrollFrame", "ChatFilterXScroll", panel, "UIPanelScrollFrameTemplate")
-scroll:SetPoint("TOPLEFT", 8, -52)
+scroll:SetPoint("TOPLEFT", subtitle, "BOTTOMLEFT", -8, -10)
 scroll:SetPoint("BOTTOMRIGHT", -30, 12)
 
 content = CreateFrame("Frame", "ChatFilterXScrollChild", scroll)
-content:SetWidth(380)
+content:SetWidth(340)
 content:SetHeight(800)
 scroll:SetScrollChild(content)
+
+local function FitContentWidth()
+    local w = scroll:GetWidth() or 0
+    if w < 200 then
+        w = (panel:GetWidth() or 0) - 38
+    end
+    if w >= 200 then
+        content:SetWidth(w)
+    end
+end
 
 ---------------------------------------------------------------------------
 -- Shared text popup (button rules, global list, export/import, log)
@@ -138,7 +175,7 @@ popup:SetFrameStrata("DIALOG")
 popup:SetToplevel(true)
 popup:SetMovable(true)
 popup:SetResizable(true)
-popup:SetMinResize(360, 200)
+popup:SetMinResize(340, 220)
 popup:SetMaxResize(900, 700)
 popup:SetClampedToScreen(true)
 popup:EnableMouse(true)
@@ -166,14 +203,16 @@ end)
 local popupTitle = titleBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 popupTitle:SetPoint("CENTER", titleBar, "CENTER", 0, 0)
 
-local popupHint = popup:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-popupHint:SetPoint("TOPLEFT", 18, -36)
-popupHint:SetPoint("TOPRIGHT", -18, -36)
-popupHint:SetJustifyH("LEFT")
+
+
+local popupHint = WrapText(popup:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"))
+popupHint:SetPoint("TOPLEFT", 18, -38)
+popupHint:SetPoint("TOPRIGHT", -18, -38)
 
 local editBg = CreateFrame("Frame", nil, popup)
-editBg:SetPoint("TOPLEFT", 16, -52)
-editBg:SetPoint("BOTTOMRIGHT", -16, 44)
+editBg:SetPoint("TOPLEFT", popupHint, "BOTTOMLEFT", -2, -8)
+editBg:SetPoint("RIGHT", popup, "RIGHT", -16, 0)
+editBg:SetPoint("BOTTOM", popup, "BOTTOM", 0, 44)
 editBg:SetBackdrop({
     bgFile = "Interface\\ChatFrame\\ChatFrameBackground",
     edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -182,7 +221,6 @@ editBg:SetBackdrop({
 })
 editBg:SetBackdropColor(0, 0, 0, 0.85)
 editBg:SetBackdropBorderColor(0.45, 0.45, 0.5, 1)
-
 local popupScroll = CreateFrame("ScrollFrame", "ChatFilterXPopupScroll", editBg, "UIPanelScrollFrameTemplate")
 popupScroll:SetPoint("TOPLEFT", 6, -6)
 popupScroll:SetPoint("BOTTOMRIGHT", -26, 6)
@@ -259,6 +297,7 @@ popup:SetScript("OnSizeChanged", function(self, w)
     popupEdit:SetWidth(math.max(200, (w or 460) - 70))
 end)
 
+
 -- mode: "button" | "global" | "export" | "import" | "log"
 local function OpenPopup(mode, titleText, hint, text, onSave)
     popup.mode = mode
@@ -274,6 +313,7 @@ local function OpenPopup(mode, titleText, hint, text, onSave)
         popupSave:Hide()
     end
     popup:Show()
+    popupEdit:SetWidth(math.max(200, (popup:GetWidth() or 460) - 70))
     if mode == "export" or mode == "log" then
         popupEdit:HighlightText()
     end
@@ -291,40 +331,36 @@ popupSave:SetScript("OnClick", function()
     end
 end)
 
+
 local RULE_HINT = "Commas separate rules. + = AND, | = OR, !word = NOT, =word = whole word. New lines work like commas."
 
 ---------------------------------------------------------------------------
 -- Controls
 ---------------------------------------------------------------------------
-yCursor = -4
+FlowStart(content)
 SectionHeader("Chat filter")
 
 widgets.enable = OptionCheck("ChatFilterXEnable", "Enable chat filters",
     "Master switch for the global list and chat buttons.",
     function(on) CF():SetEnabled(on) end)
 
-OptionLabel("Global filter list", "Lines matching any rule are hidden. " .. RULE_HINT)
-local summary = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-summary:SetWidth(360)
-summary:SetJustifyH("LEFT")
-summary:SetPoint("TOPLEFT", 12, yCursor)
-summary:SetHeight(26)
+local _, globalDesc = OptionLabel("Global filter list", "Lines matching any rule are hidden. " .. RULE_HINT)
+local summary = WrapText(content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"))
+FlowBelow(summary, 12, -8, 6)
 widgets.summary = summary
-yCursor = yCursor - 30
 
 local editGlobal = SmallButton(content, "ChatFilterXEditGlobal", "Edit list..", 90)
-editGlobal:SetPoint("TOPLEFT", 12, yCursor)
+FlowBelow(editGlobal, 12, nil, 8)
 local globalScope = SmallButton(content, "ChatFilterXGlobalScope", "Channels: All", 130)
 globalScope:SetPoint("LEFT", editGlobal, "RIGHT", 8, 0)
 widgets.globalScope = globalScope
-yCursor = yCursor - 30
 
 local function RefreshSummary()
     local api = CF()
     local text = api:GetText()
     local short = text
-    if string.len(short) > 110 then
-        short = string.sub(short, 1, 107) .. "..."
+    if string.len(short) > 90 then
+        short = string.sub(short, 1, 87) .. "..."
     end
     summary:SetText(api:RuleCount() .. " rules: |cffbbbbbb" .. ToEdit(short) .. "|r")
     globalScope:SetText("Channels: " .. api:ScopeLabel(api:GetGlobalScope()))
@@ -356,9 +392,8 @@ widgets.whispers = OptionCheck("ChatFilterXWhispers", "Filter whispers from stra
     function(on) CF():SetFilterWhispers(on) end)
 
 SectionHeader("Chat buttons")
-OptionLabel("Buttons on the chat tabs",
+local _, buttonsDesc = OptionLabel("Buttons on the chat tabs",
     "Order, name, Filter.. (rules), channel scope, then Save. Grey button = matches hidden, green = shown. Clear the name and Save to remove.")
-local channelTop = yCursor
 local rowPool = {}
 
 local function SaveChatRow(holder)
@@ -380,8 +415,8 @@ end
 
 local function CreateChannelRow(i)
     local holder = CreateFrame("Frame", nil, content)
-    holder:SetWidth(370)
     holder:SetHeight(22)
+    holder:SetPoint("RIGHT", content, "RIGHT", -4, 0)
     local orderEdit = CreateFrame("EditBox", "ChatFilterXRow" .. i .. "Order", holder, "InputBoxTemplate")
     orderEdit:SetAutoFocus(false)
     orderEdit:SetWidth(24)
@@ -391,15 +426,15 @@ local function CreateChannelRow(i)
     orderEdit:SetNumeric(true)
     local nameEdit = CreateFrame("EditBox", "ChatFilterXRow" .. i .. "Name", holder, "InputBoxTemplate")
     nameEdit:SetAutoFocus(false)
-    nameEdit:SetWidth(84)
+    nameEdit:SetWidth(76)
     nameEdit:SetHeight(20)
     nameEdit:SetPoint("LEFT", orderEdit, "RIGHT", 8, 0)
     nameEdit:SetMaxLetters(24)
-    local filterBtn = SmallButton(holder, "ChatFilterXRow" .. i .. "Filter", "Filter..", 62)
+    local filterBtn = SmallButton(holder, "ChatFilterXRow" .. i .. "Filter", "Filter..", 60)
     filterBtn:SetPoint("LEFT", nameEdit, "RIGHT", 6, 0)
-    local scopeBtn = SmallButton(holder, "ChatFilterXRow" .. i .. "Scope", "All", 74)
+    local scopeBtn = SmallButton(holder, "ChatFilterXRow" .. i .. "Scope", "All", 72)
     scopeBtn:SetPoint("LEFT", filterBtn, "RIGHT", 4, 0)
-    local saveBtn = SmallButton(holder, "ChatFilterXRow" .. i .. "Save", "Save", 50)
+    local saveBtn = SmallButton(holder, "ChatFilterXRow" .. i .. "Save", "Save", 48)
     saveBtn:SetPoint("LEFT", scopeBtn, "RIGHT", 4, 0)
     local function clearFocus()
         orderEdit:ClearFocus()
@@ -440,21 +475,20 @@ end
 
 -- Everything below the button rows lives in one holder that moves with the row count.
 local lower = CreateFrame("Frame", "ChatFilterXLowerSection", content)
-lower:SetWidth(380)
-local savedY = yCursor
-local savedContent = content
-content = lower
-yCursor = 0
+lower:SetHeight(400)
+local lowerLast
 
+FlowStart(lower)
 SectionHeader("Anti-spam")
 widgets.throttle = OptionCheck("ChatFilterXThrottle", "Throttle duplicated messages",
     "Hides repeats of the same line (numbers, punctuation and spacing ignored) inside the time window. One-word lines only count per player. Whispers and group channels are not throttled.",
     function(on) CF():SetThrottleDupes(on) end)
 
+-- OptionsSliderTemplate draws its label above the bar, so leave room for it.
 local slider = CreateFrame("Slider", "ChatFilterXWindow", lower, "OptionsSliderTemplate")
 slider:SetWidth(220)
 slider:SetHeight(16)
-slider:SetPoint("TOPLEFT", 40, yCursor - 8)
+FlowBelow(slider, 40, nil, 24)
 slider:SetMinMaxValues(0, 600)
 slider:SetValueStep(5)
 _G[slider:GetName() .. "Low"]:SetText("0s")
@@ -467,7 +501,6 @@ slider:SetScript("OnValueChanged", function(self, value)
     end
 end)
 widgets.slider = slider
-yCursor = yCursor - 44
 
 widgets.mute = OptionCheck("ChatFilterXAutoMute", "Auto-mute spammers for this session",
     "Mutes a player who repeats the same line 3 times, or 3 players pasting the same long line within 60s. Session only; /cfx mutes, /cfx unmute <name>.",
@@ -477,20 +510,17 @@ SectionHeader("Tools")
 OptionLabel("Test a chat line", "Runs the line through the live filters as a Trade message from a stranger.")
 local testEdit = CreateFrame("EditBox", "ChatFilterXTestEdit", lower, "InputBoxTemplate")
 testEdit:SetAutoFocus(false)
-testEdit:SetWidth(270)
 testEdit:SetHeight(20)
-testEdit:SetPoint("TOPLEFT", 18, yCursor)
 testEdit:SetMaxLetters(255)
+FlowBelow(testEdit, 18, nil, 8)
 local testBtn = SmallButton(lower, "ChatFilterXTestButton", "Test", 60)
 testBtn:SetPoint("LEFT", testEdit, "RIGHT", 8, 0)
-yCursor = yCursor - 26
-local testResult = lower:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-testResult:SetWidth(360)
-testResult:SetJustifyH("LEFT")
-testResult:SetPoint("TOPLEFT", 14, yCursor)
-testResult:SetHeight(28)
-testResult:SetText("")
-yCursor = yCursor - 32
+testBtn:SetPoint("RIGHT", lower, "RIGHT", -8, 0)
+testEdit:SetPoint("RIGHT", testBtn, "LEFT", -12, 0)
+
+local testResult = WrapText(lower:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"))
+FlowBelow(testResult, 14, -8, 6)
+testResult:SetText(" ")
 local function RunTest()
     local blocked, result = CF():Test(FromEdit(testEdit:GetText()))
     if blocked then
@@ -506,14 +536,14 @@ testEdit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 widgets.testEdit, widgets.testButton, widgets.testResult = testEdit, testBtn, testResult
 
 local logBtn = SmallButton(lower, "ChatFilterXLogButton", "Log", 70)
-logBtn:SetPoint("TOPLEFT", 12, yCursor)
+FlowBelow(logBtn, 12, nil, 6)
 local statsBtn = SmallButton(lower, "ChatFilterXStatsButton", "Stats", 70)
 statsBtn:SetPoint("LEFT", logBtn, "RIGHT", 6, 0)
 local exportBtn = SmallButton(lower, "ChatFilterXExportButton", "Export", 70)
 exportBtn:SetPoint("LEFT", statsBtn, "RIGHT", 6, 0)
 local importBtn = SmallButton(lower, "ChatFilterXImportButton", "Import", 70)
 importBtn:SetPoint("LEFT", exportBtn, "RIGHT", 6, 0)
-yCursor = yCursor - 30
+lowerLast = logBtn
 
 logBtn:SetScript("OnClick", function()
     OpenPopup("log", "Hidden lines (newest first)", "Last 50 hidden lines this session: time, channel, sender, text and the reason.", CF():LogText())
@@ -535,9 +565,17 @@ importBtn:SetScript("OnClick", function()
 end)
 widgets.log, widgets.stats, widgets.export, widgets.import = logBtn, statsBtn, exportBtn, importBtn
 
-lower:SetHeight(math.abs(yCursor) + 4)
-content = savedContent
-yCursor = savedY
+
+local function SizeSections()
+    local top, bottom = lower:GetTop(), lowerLast:GetBottom()
+    if top and bottom and top > bottom then
+        lower:SetHeight(top - bottom + 6)
+    end
+    top, bottom = content:GetTop(), lower:GetBottom()
+    if top and bottom and top > bottom then
+        content:SetHeight(top - bottom + 20)
+    end
+end
 
 LayoutChannelRows = function()
     local list = CF():GetChannels() or {}
@@ -546,6 +584,7 @@ LayoutChannelRows = function()
         n = n + 1
         list[n] = { order = "", name = "", text = "", scope = "ALL" }
     end
+    local prev = buttonsDesc
     for i = 1, n do
         local row = rowPool[i]
         if not row then
@@ -560,19 +599,28 @@ LayoutChannelRows = function()
         row.order:SetText((data.order == nil or data.order == "") and "" or tostring(data.order))
         row.name:SetText(data.name or "")
         row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", content, "TOPLEFT", 8, channelTop - (i - 1) * 26)
+        row:SetPoint("LEFT", content, "LEFT", 8, 0)
+        row:SetPoint("RIGHT", content, "RIGHT", -4, 0)
+        row:SetPoint("TOP", prev, "BOTTOM", 0, i == 1 and -8 or -4)
+        prev = row
         row:Show()
     end
     for i = n + 1, #rowPool do
         rowPool[i]:Hide()
     end
-    local y = channelTop - n * 26 - 4
     lower:ClearAllPoints()
-    lower:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
-    y = y - lower:GetHeight()
-    content:SetHeight(math.max(400, math.abs(y) + 30))
+    lower:SetPoint("LEFT", content, "LEFT", 0, 0)
+    lower:SetPoint("RIGHT", content, "RIGHT", 0, 0)
+    lower:SetPoint("TOP", prev, "BOTTOM", 0, -4)
+    SizeSections()
 end
 Addon.LayoutChannelRows = LayoutChannelRows
+
+UpdateLayout = function()
+    FitContentWidth()
+    LayoutChannelRows()
+    SizeSections()
+end
 
 local function RefreshWidgets()
     local api = CF()
@@ -587,7 +635,7 @@ local function RefreshWidgets()
     _G[slider:GetName() .. "Text"]:SetText("Duplicate window: " .. api:GetThrottleWindow() .. "s")
     refreshing = false
     RefreshSummary()
-    LayoutChannelRows()
+    UpdateLayout()
 end
 Addon.widgets = widgets
 
@@ -598,6 +646,11 @@ panel.default = function()
     RefreshWidgets()
 end
 panel:SetScript("OnShow", RefreshWidgets)
+panel:SetScript("OnSizeChanged", function()
+    if panel:IsShown() then
+        UpdateLayout()
+    end
+end)
 
 InterfaceOptions_AddCategory(panel)
 Addon.OnReady = function()
