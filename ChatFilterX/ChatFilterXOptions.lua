@@ -515,10 +515,6 @@ slider:SetScript("OnValueChanged", function(self, value)
 end)
 widgets.slider = slider
 
-widgets.mute = OptionCheck("ChatFilterXAutoMute", "Auto-mute spammers for this session",
-    "Mutes a player who repeats the same line 3 times, or 3 players pasting the same long line within 60s. Session only; /cfx mutes, /cfx unmute <name>.",
-    function(on) CF():SetAutoMute(on) end)
-
 SectionHeader("Tools")
 OptionLabel("Test a chat line", "Runs the line through the live filters as a Trade message from a stranger.")
 local testEdit = CreateFrame("EditBox", "ChatFilterXTestEdit", lower, "InputBoxTemplate")
@@ -662,7 +658,6 @@ local function RefreshWidgets()
     widgets.whitelist:SetChecked(api:Whitelist())
     widgets.whispers:SetChecked(api:FilterWhispers())
     widgets.throttle:SetChecked(api:ThrottleDupes())
-    widgets.mute:SetChecked(api:AutoMute())
     slider:SetValue(api:GetThrottleWindow())
     _G[slider:GetName() .. "Text"]:SetText("Duplicate window: " .. api:GetThrottleWindow() .. "s")
     refreshing = false

@@ -1,6 +1,6 @@
 # ChatFilterX
 
-Hides gold/boost/recruiting spam, duplicate lines and copy-paste bots, while never touching messages from your friends, guild or group.
+Hides gold/boost/recruiting spam and duplicate lines, while never touching messages from your friends, guild or group.
 
 **<span style="color:#2DC26B;">Easy to customize!</span>**
 
@@ -25,7 +25,6 @@ Hides gold/boost/recruiting spam, duplicate lines and copy-paste bots, while nev
 *   <span style="color:#3598DB;">**Whitelist.**</span> Your own messages, guild, officer, party, raid and battleground chat are never filtered, and nothing from friends, guild members, party or raid members is hidden (toggle, on by default).
 *   <span style="color:#3598DB;">**Whisper filtering.**</span> Whispers from strangers go through the same rules (toggle).
 *   <span style="color:#3598DB;">**Duplicate throttle.**</span> Hides repeats of the same line within a configurable window (0-600 s, default 30 s). Numbers, punctuation and spacing are ignored, so tweaked copies count as duplicates.
-*   <span style="color:#3598DB;">**Spammer auto-mute.**</span> Mutes a player who repeats the same line 3 times, or 3 players pasting the same long line within 60 s. Session only, never permanent.
 *   <span style="color:#3598DB;">**Opposite faction in Dalaran.**</span> Hides chat in the other faction's languages while in Dalaran.
 *   <span style="color:#3598DB;">**Tools.**</span> Blocked-message log (last 50), session stats, a test box that runs any line through the live filters, and plain-text export/import.
 
@@ -50,7 +49,7 @@ Matching is case-insensitive. Words of 3 characters or less (`is`, `lf`, `wts`) 
 *   **Global filter list** - **Edit list..** opens a multi-line editor; **Channels** limits the list to All, Trade, Global, General, Say/Yell or Whispers.
 *   **Hide opposite faction in Dalaran**, **Never filter friends, guild, party and raid**, **Filter whispers from strangers**.
 *   **Chat buttons** - order, name, **Filter..** (rules), channel scope, **Save**. Clear the name and Save to remove a button.
-*   **Throttle duplicated messages** + duplicate window slider, **Auto-mute spammers**.
+*   **Throttle duplicated messages** + duplicate window slider.
 *   **Tools** - test box, **Log**, **Stats**, **Export**, **Import**.
 *   **Defaults** - restores default rules and buttons with filters enabled.
 
@@ -64,14 +63,13 @@ Matching is case-insensitive. Words of 3 characters or less (`is`, `lf`, `wts`) 
 | <code>/cfx test &lt;text&gt;</code>                                                                   | test a chat line                          |
 | <code>/cfx log</code>                                                                                 | show recently hidden lines                |
 | <code>/cfx stats</code>                                                                               | session hit counters                      |
-| <code>/cfx mutes</code>, <code>/cfx unmute &lt;name&gt;</code>, <code>/cfx ignore &lt;name&gt;</code> | manage session mutes / add to ignore list |
 | <code>/cfx reset</code>                                                                               | restore defaults                          |
 | <code>/cfx help</code>                                                                                | list commands                             |
 
 ## Files
 
 *   `ChatFilterX.toc` - addon metadata
-*   `ChatFilterX.lua` - filter engine, whitelist, throttle, auto-mute, chat buttons, slash commands
+*   `ChatFilterX.lua` - filter engine, whitelist, throttle, chat buttons, slash commands
 *   `ChatFilterXOptions.lua` - options panel and editor popups
 
 ![](https://media.forgecdn.net/attachments/description/1871331/description_6d591116-18c9-4f51-81ca-b7d3ad06f4a4.png)

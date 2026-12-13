@@ -27,10 +27,6 @@ local DEFAULT_WINDOW = 30
 local MAX_WINDOW = 600
 local MAX_CHANNELS = 12
 local LOG_SIZE = 50
-local MUTE_REPEATS = 3
-local PASTE_SENDERS = 3
-local PASTE_WINDOW = 60
-local PASTE_MIN_LEN = 20
 
 local DEFAULT_FILTERS = {
     ["icc 10"] = "icc10, icc 10, icc(10), icc (10), icc-10, LF+bane+run, bane run",
@@ -92,21 +88,18 @@ local CYRILLIC = {
 ---------------------------------------------------------------------------
 local cfg = {
     enabled = true, hideOpposite = false, throttleDupes = true, throttleWindow = DEFAULT_WINDOW,
-    whitelist = true, filterWhispers = true, autoMute = true, globalScope = "ALL", buttonsVisible = true,
+    whitelist = true, filterWhispers = true, globalScope = "ALL", buttonsVisible = true,
 }
 local spamlist = {}
 local channels = {}
 local ready = false
 
 local recent = {}          -- dupKey -> last time seen
-local repeats = {}         -- sender\31dupKey -> { n, first }
-local pastes = {}          -- dupKey -> { first, count, senders }
-local muted = {}           -- lower name -> reason
 local lastSweep = 0
 
 local log = {}
 local logPos = 0
-local stats = { global = 0, buttons = {}, throttle = 0, mute = 0, faction = 0, total = 0 }
+local stats = { global = 0, buttons = {}, throttle = 0, faction = 0, total = 0 }
 
 local trusted = {}
 local trustedDirty = true
@@ -416,9 +409,6 @@ local function ReadDb()
     if db.filterWhispers == nil then
         db.filterWhispers = true
     end
-    if db.autoMute == nil then
-        db.autoMute = true
-    end
     db.globalScope = ValidScope(db.globalScope)
     if db.buttonsVisible == nil then
         db.buttonsVisible = true
@@ -602,24 +592,13 @@ local function ScopeCovers(scope, msgScope)
 end
 
 ---------------------------------------------------------------------------
--- Duplicate throttle and session mute
+-- Duplicate throttle
 ---------------------------------------------------------------------------
 local function Sweep(now)
     local window = cfg.throttleWindow
-    local muteWindow = window > 60 and window or 60
     for k, t in pairs(recent) do
         if now - t >= window then
             recent[k] = nil
-        end
-    end
-    for k, r in pairs(repeats) do
-        if now - r.first >= muteWindow then
-            repeats[k] = nil
-        end
-    end
-    for k, p in pairs(pastes) do
-        if now - p.first >= PASTE_WINDOW then
-            pastes[k] = nil
         end
     end
     lastSweep = now
@@ -638,48 +617,11 @@ local function ThrottleKey(dupKey, clean, author)
     return dupKey
 end
 
--- Counts repeats per sender and identical pastes across senders; mutes for the session.
-local function TrackSpammer(dupKey, author, now)
-    local who = NameKey(author)
-    if not cfg.autoMute or not who or dupKey == "" then
-        return
-    end
-    local window = cfg.throttleWindow > 60 and cfg.throttleWindow or 60
-    local rk = who .. "\31" .. dupKey
-    local r = repeats[rk]
-    if not r or now - r.first >= window then
-        r = { n = 0, first = now }
-        repeats[rk] = r
-    end
-    r.n = r.n + 1
-    if r.n >= MUTE_REPEATS and not muted[who] then
-        muted[who] = "repeated the same message " .. r.n .. " times"
-    end
-    if #dupKey >= PASTE_MIN_LEN then
-        local p = pastes[dupKey]
-        if not p or now - p.first >= PASTE_WINDOW then
-            p = { first = now, count = 0, senders = {} }
-            pastes[dupKey] = p
-        end
-        if not p.senders[who] then
-            p.senders[who] = true
-            p.count = p.count + 1
-        end
-        if p.count >= PASTE_SENDERS then
-            for name in pairs(p.senders) do
-                if not muted[name] then
-                    muted[name] = "copy-paste spam from " .. p.count .. " senders"
-                end
-            end
-        end
-    end
-end
-
 ---------------------------------------------------------------------------
 -- Filter pipeline
 ---------------------------------------------------------------------------
 -- Returns blocked (bool), reason (string), kind (string) for one message.
--- dry = true evaluates without touching throttle/mute memory (used by the test box).
+-- dry = true evaluates without touching throttle memory (used by the test box).
 local function Evaluate(event, msg, author, language, channelLine, channelName, dry)
     if NEVER_EVENTS[event] or type(msg) ~= "string" or msg == "" then
         return false, "always allowed channel"
@@ -693,10 +635,6 @@ local function Evaluate(event, msg, author, language, channelLine, channelName, 
     if OppositeFaction(msg, language) then
         return true, "opposite faction (Dalaran)", "faction"
     end
-    local who = NameKey(author)
-    if cfg.autoMute and who and muted[who] then
-        return true, "session mute: " .. muted[who], "mute"
-    end
     local now = Now()
     local clean = Clean(msg)
     local norm = Normalize(msg)
@@ -707,9 +645,6 @@ local function Evaluate(event, msg, author, language, channelLine, channelName, 
     local tkey = ThrottleKey(dupKey, clean, author)
     if not dry then
         MaybeSweep(now)
-        if not groupChan then
-            TrackSpammer(dupKey, author, now)
-        end
     end
     if useThrottle then
         local seen = recent[tkey]
@@ -1083,13 +1018,6 @@ function ChatFilter:Whitelist() return cfg.whitelist and true or false end
 function ChatFilter:SetWhitelist(on) SetFlag("whitelist", on) end
 function ChatFilter:FilterWhispers() return cfg.filterWhispers and true or false end
 function ChatFilter:SetFilterWhispers(on) SetFlag("filterWhispers", on) end
-function ChatFilter:AutoMute() return cfg.autoMute and true or false end
-function ChatFilter:SetAutoMute(on)
-    SetFlag("autoMute", on)
-    if not cfg.autoMute then
-        muted, repeats, pastes = {}, {}, {}
-    end
-end
 function ChatFilter:ThrottleDupes() return cfg.throttleDupes and true or false end
 function ChatFilter:SetThrottleDupes(on)
     SetFlag("throttleDupes", on)
@@ -1252,7 +1180,6 @@ function ChatFilter:ResetDefaults()
     db.throttleWindow = DEFAULT_WINDOW
     db.whitelist = true
     db.filterWhispers = true
-    db.autoMute = true
     db.globalScope = "ALL"
     db.buttonsVisible = true
     db.text = DEFAULT_TEXT
@@ -1260,7 +1187,7 @@ function ChatFilter:ResetDefaults()
     for i = 1, #DEFAULT_CHANNELS do
         db.channels[i] = CopyRow(DEFAULT_CHANNELS[i])
     end
-    recent, repeats, pastes, muted = {}, {}, {}, {}
+    recent = {}
     ApplyDb()
     RebuildButtons()
 end
@@ -1318,36 +1245,13 @@ end
 function ChatFilter:StatsLines()
     local lines = {
         format("Hidden this session: %d", stats.total),
-        format("  global list: %d, duplicates: %d, session mutes: %d, opposite faction: %d", stats.global, stats.throttle, stats.mute, stats.faction),
+        format("  global list: %d, duplicates: %d, opposite faction: %d", stats.global, stats.throttle, stats.faction),
     }
     local list = self:GetChannels()
     for i = 1, #list do
         lines[#lines + 1] = format("  button %s: %d", list[i].name, stats.buttons[list[i].name] or 0)
     end
-    local m = 0
-    for _ in pairs(muted) do
-        m = m + 1
-    end
-    lines[#lines + 1] = format("  muted senders: %d", m)
     return lines
-end
-
-function ChatFilter:GetMuted()
-    return muted
-end
-
-function ChatFilter:Unmute(name)
-    local key = NameKey(name)
-    if key and muted[key] then
-        muted[key] = nil
-        for k in pairs(repeats) do
-            if find(k, key .. "\31", 1, true) == 1 then
-                repeats[k] = nil
-            end
-        end
-        return true
-    end
-    return false
 end
 
 function ChatFilter:Export()
@@ -1423,7 +1327,6 @@ local function Help()
         "/cfx test <text> - test a chat line",
         "/cfx log - show recently hidden lines",
         "/cfx stats - session counters",
-        "/cfx mutes | unmute <name> | ignore <name> - session mutes",
         "/cfx reset - restore defaults",
     }
     for i = 1, #lines do
@@ -1471,24 +1374,6 @@ function Addon.Slash(input)
         Print(lines[1])
         for i = 2, #lines do
             DEFAULT_CHAT_FRAME:AddMessage(lines[i])
-        end
-    elseif cmd == "mutes" then
-        local any = false
-        for name, why in pairs(muted) do
-            any = true
-            DEFAULT_CHAT_FRAME:AddMessage("  " .. name .. " - " .. why)
-        end
-        if not any then
-            Print("no senders muted this session.")
-        end
-    elseif cmd == "unmute" then
-        Print(ChatFilter:Unmute(rest) and ("unmuted " .. rest) or ("not muted: " .. rest))
-    elseif cmd == "ignore" then
-        if rest ~= "" and AddIgnore then
-            AddIgnore(rest)
-            Print("added " .. rest .. " to your ignore list.")
-        else
-            Print("usage: /cfx ignore <name>")
         end
     elseif cmd == "reset" then
         ChatFilter:ResetDefaults()
@@ -1562,6 +1447,5 @@ Addon._internal = {
     IsTrusted = IsTrusted, RebuildTrusted = RebuildTrusted, RefreshPlace = RefreshPlace,
     MessageScope = MessageScope, DupKey = DupKey,
     InDalaran = function() return inDalaran end,
-    Muted = function() return muted end,
     Bar = function() return host, barFrame end,
 }

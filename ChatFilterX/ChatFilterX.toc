@@ -1,6 +1,6 @@
 ## Interface: 30300
 ## Title: ChatFilterX
-## Notes: Chat spam filter with custom rules, chat buttons, duplicate throttle and spammer auto-mute.
+## Notes: Chat spam filter with custom rules, chat buttons, and duplicate throttle.
 ## Author: Sorcher @ Icecrown
 ## Version: 2.0.0
 ## SavedVariables: ChatFilterXDB
