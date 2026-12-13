@@ -1,6 +1,8 @@
 # ChatFilterX
 
-Chat spam filter for **World of Warcraft 3.3.5a (WotLK, Interface 30300)**. Hides gold/boost/recruiting spam, raid ads, duplicate lines and copy-paste bots, while never touching messages from your friends, guild or group.
+Hides gold/boost/recruiting spam, duplicate lines and copy-paste bots, while never touching messages from your friends, guild or group.
+
+Easy to customize!
 
 - **Author:** Sorcher @ Icecrown
 - **Version:** 2.0.0
@@ -59,3 +61,4 @@ Matching is case-insensitive. Words of 3 characters or less (`is`, `lf`, `wts`) 
 - `ChatFilterX.toc` - addon metadata
 - `ChatFilterX.lua` - filter engine, whitelist, throttle, auto-mute, chat buttons, slash commands
 - `ChatFilterXOptions.lua` - options panel and editor popups
+
