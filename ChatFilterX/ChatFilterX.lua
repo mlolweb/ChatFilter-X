@@ -1628,7 +1628,7 @@ loader:SetScript("OnEvent", function(self, event)
         if Addon.OnReady then
             Addon.OnReady()
         end
-        Print("loaded. Type /cfx for options. |cff808080- by Sorcher|r")
+        Print("loaded. Type /cfx for options. |cff808080- by Sorcher@Icecrown|r")
         return
     end
     if event == "PLAYER_ENTERING_WORLD" or find(event, "^ZONE_CHANGED") then
