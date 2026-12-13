@@ -30,6 +30,16 @@ Chat spam filter for **World of Warcraft 3.3.5a (WotLK, Interface 30300)**. Hide
 
 Matching is case-insensitive. Words of 3 characters or less (`is`, `lf`, `wts`) automatically match whole words only, so `is+recruiting` does not hit "whisper".
 
+## Settings (Esc > Interface > AddOns > ChatFilterX)
+
+- **Enable chat filters** - master switch for the global list and buttons.
+- **Global filter list** - **Edit list..** opens a multi-line editor; **Channels** limits the list to All, Trade, Global, General, Say/Yell or Whispers.
+- **Hide opposite faction in Dalaran**, **Never filter friends, guild, party and raid**, **Filter whispers from strangers**.
+- **Chat buttons** - order, name, **Filter..** (rules), channel scope, **Save**. Clear the name and Save to remove a button.
+- **Throttle duplicated messages** + duplicate window slider, **Auto-mute spammers**.
+- **Tools** - test box, **Log**, **Stats**, **Export**, **Import**.
+- **Defaults** - restores default rules and buttons with filters enabled.
+
 ## Slash commands
 
 | Command | Action |
@@ -43,16 +53,6 @@ Matching is case-insensitive. Words of 3 characters or less (`is`, `lf`, `wts`) 
 | `/cfx mutes`, `/cfx unmute <name>`, `/cfx ignore <name>` | manage session mutes / add to ignore list |
 | `/cfx reset` | restore defaults |
 | `/cfx help` | list commands |
-
-## Settings (Esc > Interface > AddOns > ChatFilterX)
-
-- **Enable chat filters** - master switch for the global list and buttons.
-- **Global filter list** - **Edit list..** opens a multi-line editor; **Channels** limits the list to All, Trade, Global, General, Say/Yell or Whispers.
-- **Hide opposite faction in Dalaran**, **Never filter friends, guild, party and raid**, **Filter whispers from strangers**.
-- **Chat buttons** - order, name, **Filter..** (rules), channel scope, **Save**. Clear the name and Save to remove a button.
-- **Throttle duplicated messages** + duplicate window slider, **Auto-mute spammers**.
-- **Tools** - test box, **Log**, **Stats**, **Export**, **Import**.
-- **Defaults** - restores default rules and buttons with filters enabled.
 
 ## Files
 
