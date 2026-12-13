@@ -1,5 +1,5 @@
 ## Interface: 30300
-## Title: ChatFilterX
+## Title: ChatFilterX |cff606060- by Sorcher|r
 ## Notes: Chat spam filter with custom rules, chat buttons, and duplicate throttle.
 ## Author: Sorcher @ Icecrown
 ## Version: 2.1.0
