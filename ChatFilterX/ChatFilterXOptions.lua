@@ -31,10 +31,15 @@ end
 -- Layout helpers
 -- Every element is anchored vertically to the BOTTOM of the element above it,
 -- so wrapped text always gets its real height (GetStringHeight is unreliable
--- before the panel is shown). Text is anchored LEFT and RIGHT to its container
--- so it wraps instead of running past the scroll frame.
+-- before the panel is shown).
+-- 3.3.5a quirk: a FontString anchored on both its left and right side without
+-- SetWidth is kept to ONE line and truncated with "...". Wrapping FontStrings
+-- therefore use a single TOPLEFT anchor plus an explicit SetWidth (recomputed
+-- from the visible width when the panel is shown or resized), and no height.
 ---------------------------------------------------------------------------
-local flowParent, flowPrev
+local flowParent, flowPrev, flowPrevLeft
+local sizedTexts = {}   -- { fs, base, indent, margin }: widths refreshed on show/resize
+local ApplyTextWidths
 
 local function FlowStart(parent)
     flowParent, flowPrev = parent, nil
@@ -42,34 +47,37 @@ end
 
 local function FlowBelow(obj, left, right, gap)
     obj:ClearAllPoints()
-    obj:SetPoint("LEFT", flowParent, "LEFT", left, 0)
+    if flowPrev then
+        obj:SetPoint("TOPLEFT", flowPrev, "BOTTOMLEFT", left - (flowPrevLeft or 0), -(gap or 6))
+    else
+        obj:SetPoint("TOPLEFT", flowParent, "TOPLEFT", left, -4)
+    end
     if right then
+        -- Only frames and textures are stretched to the right edge (never FontStrings).
         obj:SetPoint("RIGHT", flowParent, "RIGHT", right, 0)
     end
-    if flowPrev then
-        obj:SetPoint("TOP", flowPrev, "BOTTOM", 0, -(gap or 6))
-    else
-        obj:SetPoint("TOP", flowParent, "TOP", 0, -4)
-    end
-    flowPrev = obj
+    flowPrev, flowPrevLeft = obj, left
     return obj
 end
 
-local function WrapText(fs)
+local function WrapText(fs, base, indent, margin)
     fs:SetJustifyH("LEFT")
+    fs:SetJustifyV("TOP")
     if fs.SetWordWrap then
         fs:SetWordWrap(true)
     end
     if fs.SetNonSpaceWrap then
         fs:SetNonSpaceWrap(false)
     end
+    sizedTexts[#sizedTexts + 1] = { fs = fs, base = base, indent = indent, margin = margin or 12 }
     return fs
 end
 
 local function SectionHeader(text)
     local fs = flowParent:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     fs:SetText(text)
-    FlowBelow(fs, 8, -8, 14)
+    fs:SetJustifyH("LEFT")
+    FlowBelow(fs, 8, nil, 14)
     local line = flowParent:CreateTexture(nil, "ARTWORK")
     line:SetTexture("Interface\\Buttons\\WHITE8X8")
     line:SetVertexColor(0.4, 0.4, 0.45, 0.6)
@@ -82,12 +90,13 @@ end
 local function OptionLabel(title, desc)
     local t = flowParent:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     t:SetText(title)
-    FlowBelow(t, 12, -8, 10)
+    t:SetJustifyH("LEFT")
+    FlowBelow(t, 12, nil, 10)
     local d
     if desc and desc ~= "" then
-        d = WrapText(flowParent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall"))
+        d = WrapText(flowParent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall"), "content", 12, 12)
         d:SetText(desc)
-        FlowBelow(d, 12, -8, 3)
+        FlowBelow(d, 12, nil, 3)
     end
     return t, d
 end
@@ -103,13 +112,13 @@ local function OptionCheck(name, title, desc, onClick)
         label:SetText(title)
         label:ClearAllPoints()
         label:SetPoint("LEFT", check, "RIGHT", 0, 1)
-        label:SetPoint("RIGHT", flowParent, "RIGHT", -8, 0)
-        WrapText(label)
+        label:SetJustifyH("LEFT")
+        sizedTexts[#sizedTexts + 1] = { fs = label, base = "content", indent = 34, margin = 12 }
     end
     if desc and desc ~= "" then
-        local d = WrapText(flowParent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall"))
+        local d = WrapText(flowParent:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall"), "content", 34, 12)
         d:SetText(desc)
-        FlowBelow(d, 34, -8, 0)
+        FlowBelow(d, 34, nil, 0)
     end
     check:SetScript("OnClick", function(self)
         if refreshing then
@@ -140,9 +149,9 @@ local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
 title:SetPoint("TOPLEFT", 16, -16)
 title:SetText("ChatFilterX")
 
-local subtitle = WrapText(panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"))
+local subtitle = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
 subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
-subtitle:SetPoint("RIGHT", panel, "RIGHT", -24, 0)
+WrapText(subtitle, "panel", 16, 24)
 subtitle:SetText("Chat spam filters with custom rules and chat buttons. /cfx help for commands.")
 
 local scroll = CreateFrame("ScrollFrame", "ChatFilterXScroll", panel, "UIPanelScrollFrameTemplate")
@@ -205,9 +214,8 @@ popupTitle:SetPoint("CENTER", titleBar, "CENTER", 0, 0)
 
 
 
-local popupHint = WrapText(popup:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"))
-popupHint:SetPoint("TOPLEFT", 18, -38)
-popupHint:SetPoint("TOPRIGHT", -18, -38)
+local popupHint = WrapText(popup:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"), "popup", 18, 22)
+popupHint:SetPoint("TOPLEFT", popup, "TOPLEFT", 18, -38)
 
 local editBg = CreateFrame("Frame", nil, popup)
 editBg:SetPoint("TOPLEFT", popupHint, "BOTTOMLEFT", -2, -8)
@@ -295,6 +303,7 @@ grip:SetScript("OnMouseUp", function()
 end)
 popup:SetScript("OnSizeChanged", function(self, w)
     popupEdit:SetWidth(math.max(200, (w or 460) - 70))
+    ApplyTextWidths()
 end)
 
 
@@ -345,8 +354,8 @@ widgets.enable = OptionCheck("ChatFilterXEnable", "Enable chat filters",
     function(on) CF():SetEnabled(on) end)
 
 local _, globalDesc = OptionLabel("Global filter list", "Lines matching any rule are hidden. " .. RULE_HINT)
-local summary = WrapText(content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"))
-FlowBelow(summary, 12, -8, 6)
+local summary = WrapText(content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"), "content", 12, 12)
+FlowBelow(summary, 12, nil, 6)
 widgets.summary = summary
 
 local editGlobal = SmallButton(content, "ChatFilterXEditGlobal", "Edit list..", 90)
@@ -520,8 +529,8 @@ testBtn:SetPoint("RIGHT", lower, "RIGHT", -8, 0)
 testBtn:SetPoint("CENTER", testEdit, "CENTER", 0, 0)
 testEdit:SetPoint("RIGHT", lower, "RIGHT", -76, 0)
 
-local testResult = WrapText(lower:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"))
-FlowBelow(testResult, 14, -8, 6)
+local testResult = WrapText(lower:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"), "content", 14, 12)
+FlowBelow(testResult, 14, nil, 6)
 testResult:SetText(" ")
 local function RunTest()
     local blocked, result = CF():Test(FromEdit(testEdit:GetText()))
@@ -567,6 +576,22 @@ importBtn:SetScript("OnClick", function()
 end)
 widgets.log, widgets.stats, widgets.export, widgets.import = logBtn, statsBtn, exportBtn, importBtn
 
+
+ApplyTextWidths = function()
+    local widths = {
+        content = content:GetWidth() or 340,
+        panel = panel:GetWidth() or 400,
+        popup = popup:GetWidth() or 460,
+    }
+    for i = 1, #sizedTexts do
+        local e = sizedTexts[i]
+        local w = (widths[e.base] or 340) - e.indent - e.margin
+        if w < 80 then
+            w = 80
+        end
+        e.fs:SetWidth(w)
+    end
+end
 
 local function SizeSections()
     local top, bottom = lower:GetTop(), lowerLast:GetBottom()
@@ -620,6 +645,7 @@ Addon.LayoutChannelRows = LayoutChannelRows
 
 UpdateLayout = function()
     FitContentWidth()
+    ApplyTextWidths()
     LayoutChannelRows()
     SizeSections()
 end
