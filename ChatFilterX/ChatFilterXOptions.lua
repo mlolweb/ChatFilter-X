@@ -467,6 +467,10 @@ local function CreateChannelRow(i)
     scopeBtn:SetScript("OnClick", function()
         holder.scope = CF():NextScope(holder.scope)
         scopeBtn:SetText(CF():ScopeLabel(holder.scope))
+        -- Existing buttons keep the new scope right away; a new (unsaved) row keeps it until Save.
+        if holder.index then
+            CF():SetChannelScope(holder.index, holder.scope)
+        end
     end)
     scopeBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -673,7 +677,38 @@ panel.default = function()
     CF():ResetDefaults()
     RefreshWidgets()
 end
+
+local function CommitChannelRows()
+    local api = CF()
+    if not api or not rowPool then
+        return
+    end
+    local changed = false
+    for i = 1, #rowPool do
+        local row = rowPool[i]
+        if row:IsShown() then
+            local name = string.gsub(row.name:GetText() or "", "^%s*(.-)%s*$", "%1")
+            if row.index then
+                if name ~= "" then
+                    api:SaveChannel(row.index, row.order:GetText(), name, row.filterText or "", row.scope)
+                    changed = true
+                end
+            elseif name ~= "" then
+                api:SaveChannel(nil, row.order:GetText(), name, row.filterText or "", row.scope)
+                changed = true
+            end
+        end
+    end
+    if changed then
+        LayoutChannelRows()
+    end
+end
+
 panel:SetScript("OnShow", RefreshWidgets)
+-- Closing the settings (Okay, Cancel, Escape) commits edits that were not saved with the row's Save button.
+panel:SetScript("OnHide", function()
+    CommitChannelRows()
+end)
 panel:SetScript("OnSizeChanged", function()
     if panel:IsShown() then
         UpdateLayout()

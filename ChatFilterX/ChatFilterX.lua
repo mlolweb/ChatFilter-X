@@ -1172,6 +1172,17 @@ function ChatFilter:GetChannels()
     return out
 end
 
+-- Saves only the channel scope of an existing button (scope button click).
+function ChatFilter:SetChannelScope(index, scope)
+    local row = index and channels[index]
+    if not row then
+        return false
+    end
+    row.scope = ValidScope(scope)
+    StoreChannels()
+    return true
+end
+
 function ChatFilter:DefaultFilter(name)
     return DEFAULT_FILTERS[lower(Trim(name))]
 end
