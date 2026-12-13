@@ -1,0 +1,9 @@
+## Interface: 30300
+## Title: ChatFilterX
+## Notes: Chat spam filter with custom rules, chat buttons, duplicate throttle and spammer auto-mute.
+## Author: Sorcher @ Icecrown
+## Version: 2.0.0
+## SavedVariables: ChatFilterXDB
+
+ChatFilterX.lua
+ChatFilterXOptions.lua

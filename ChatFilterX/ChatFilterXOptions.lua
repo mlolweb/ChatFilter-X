@@ -1,0 +1,608 @@
+--[[
+  ChatFilterXOptions.lua - options panel for ChatFilterX (WoW 3.3.5a).
+  Interface -> AddOns -> ChatFilterX.
+  Created by Sorcher @ Icecrown
+]]
+
+local Addon = ChatFilterX
+local refreshing = false
+local yCursor = 0
+local content
+local LayoutChannelRows
+local widgets = {}
+
+local function CF()
+    return Addon and Addon.ChatFilter
+end
+
+local function Print(msg)
+    Addon.Print(msg)
+end
+
+-- WoW edit boxes show "|" escape codes, so pipes are doubled for display and undone on read.
+local function ToEdit(text)
+    return (string.gsub(tostring(text or ""), "|", "||"))
+end
+local function FromEdit(text)
+    return (string.gsub(tostring(text or ""), "||", "|"))
+end
+
+---------------------------------------------------------------------------
+-- Layout helpers
+---------------------------------------------------------------------------
+local function SectionHeader(text)
+    yCursor = yCursor - 14
+    local fs = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    fs:SetPoint("TOPLEFT", 8, yCursor)
+    fs:SetText(text)
+    yCursor = yCursor - 16
+    local line = content:CreateTexture(nil, "ARTWORK")
+    line:SetTexture("Interface\\Buttons\\WHITE8X8")
+    line:SetVertexColor(0.4, 0.4, 0.45, 0.6)
+    line:SetHeight(1)
+    line:SetPoint("TOPLEFT", 8, yCursor)
+    line:SetPoint("TOPRIGHT", content, "TOPRIGHT", -24, yCursor)
+    yCursor = yCursor - 10
+    return fs
+end
+
+local function OptionLabel(title, desc)
+    local t = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    t:SetPoint("TOPLEFT", 12, yCursor)
+    t:SetText(title)
+    yCursor = yCursor - 14
+    local d = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    d:SetWidth(360)
+    d:SetJustifyH("LEFT")
+    d:SetPoint("TOPLEFT", 12, yCursor)
+    d:SetText(desc or "")
+    local h = d:GetStringHeight() or 12
+    if h < 12 then
+        h = 12
+    end
+    yCursor = yCursor - h - 6
+    return t, d
+end
+
+-- Checkbox with its label on the right and a short grey description below.
+local function OptionCheck(name, title, desc, onClick)
+    local check = CreateFrame("CheckButton", name, content, "InterfaceOptionsCheckButtonTemplate")
+    check:SetPoint("TOPLEFT", 8, yCursor)
+    local label = _G[check:GetName() .. "Text"]
+    if label then
+        label:SetText(title)
+    end
+    check:SetScript("OnClick", function(self)
+        if refreshing then
+            return
+        end
+        onClick(self:GetChecked() and true or false)
+    end)
+    yCursor = yCursor - 26
+    if desc and desc ~= "" then
+        local d = content:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+        d:SetWidth(340)
+        d:SetJustifyH("LEFT")
+        d:SetPoint("TOPLEFT", 40, yCursor + 4)
+        d:SetText(desc)
+        local h = d:GetStringHeight() or 12
+        if h < 12 then
+            h = 12
+        end
+        yCursor = yCursor - h - 4
+    end
+    return check
+end
+
+local function SmallButton(parent, name, text, w)
+    local b = CreateFrame("Button", name, parent, "UIPanelButtonTemplate")
+    b:SetWidth(w or 70)
+    b:SetHeight(22)
+    b:SetText(text)
+    return b
+end
+
+---------------------------------------------------------------------------
+-- Panel
+---------------------------------------------------------------------------
+local panel = CreateFrame("Frame", "ChatFilterXOptionsPanel", UIParent)
+panel.name = "ChatFilterX"
+panel:Hide()
+Addon.optionsPanel = panel
+
+local title = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+title:SetPoint("TOPLEFT", 16, -16)
+title:SetText("ChatFilterX")
+
+local subtitle = panel:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+subtitle:SetText("Chat spam filters with custom rules and chat buttons. /cfx help for commands.")
+
+local scroll = CreateFrame("ScrollFrame", "ChatFilterXScroll", panel, "UIPanelScrollFrameTemplate")
+scroll:SetPoint("TOPLEFT", 8, -52)
+scroll:SetPoint("BOTTOMRIGHT", -30, 12)
+
+content = CreateFrame("Frame", "ChatFilterXScrollChild", scroll)
+content:SetWidth(380)
+content:SetHeight(800)
+scroll:SetScrollChild(content)
+
+---------------------------------------------------------------------------
+-- Shared text popup (button rules, global list, export/import, log)
+---------------------------------------------------------------------------
+local popup = CreateFrame("Frame", "ChatFilterXPopup", UIParent)
+popup:SetWidth(460)
+popup:SetHeight(260)
+popup:SetPoint("CENTER")
+popup:SetFrameStrata("DIALOG")
+popup:SetToplevel(true)
+popup:SetMovable(true)
+popup:SetResizable(true)
+popup:SetMinResize(360, 200)
+popup:SetMaxResize(900, 700)
+popup:SetClampedToScreen(true)
+popup:EnableMouse(true)
+popup:SetBackdrop({
+    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+    tile = true, tileSize = 32, edgeSize = 32,
+    insets = { left = 11, right = 12, top = 12, bottom = 11 },
+})
+popup:Hide()
+Addon.popup = popup
+
+local titleBar = CreateFrame("Frame", nil, popup)
+titleBar:SetPoint("TOPLEFT", 12, -12)
+titleBar:SetPoint("TOPRIGHT", -12, -12)
+titleBar:SetHeight(24)
+titleBar:EnableMouse(true)
+titleBar:RegisterForDrag("LeftButton")
+titleBar:SetScript("OnDragStart", function()
+    popup:StartMoving()
+end)
+titleBar:SetScript("OnDragStop", function()
+    popup:StopMovingOrSizing()
+end)
+local popupTitle = titleBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+popupTitle:SetPoint("CENTER", titleBar, "CENTER", 0, 0)
+
+local popupHint = popup:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+popupHint:SetPoint("TOPLEFT", 18, -36)
+popupHint:SetPoint("TOPRIGHT", -18, -36)
+popupHint:SetJustifyH("LEFT")
+
+local editBg = CreateFrame("Frame", nil, popup)
+editBg:SetPoint("TOPLEFT", 16, -52)
+editBg:SetPoint("BOTTOMRIGHT", -16, 44)
+editBg:SetBackdrop({
+    bgFile = "Interface\\ChatFrame\\ChatFrameBackground",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+    tile = true, tileSize = 16, edgeSize = 12,
+    insets = { left = 3, right = 3, top = 3, bottom = 3 },
+})
+editBg:SetBackdropColor(0, 0, 0, 0.85)
+editBg:SetBackdropBorderColor(0.45, 0.45, 0.5, 1)
+
+local popupScroll = CreateFrame("ScrollFrame", "ChatFilterXPopupScroll", editBg, "UIPanelScrollFrameTemplate")
+popupScroll:SetPoint("TOPLEFT", 6, -6)
+popupScroll:SetPoint("BOTTOMRIGHT", -26, 6)
+
+local popupEdit = CreateFrame("EditBox", "ChatFilterXPopupEdit", popupScroll)
+popupEdit:SetMultiLine(true)
+popupEdit:SetAutoFocus(false)
+popupEdit:SetFontObject(ChatFontNormal)
+popupEdit:SetMaxLetters(8000)
+popupEdit:SetWidth(390)
+popupEdit:SetHeight(200)
+popupEdit:SetTextColor(1, 1, 1)
+popupScroll:SetScrollChild(popupEdit)
+popupEdit:SetScript("OnEscapePressed", function(self)
+    self:ClearFocus()
+    popup:Hide()
+end)
+popupEdit:SetScript("OnCursorChanged", function(self, x, y, w, h)
+    local top = popupScroll:GetVerticalScroll()
+    local height = popupScroll:GetHeight()
+    y = -(y or 0)
+    if y < top then
+        popupScroll:SetVerticalScroll(y)
+    elseif y + (h or 0) > top + height then
+        popupScroll:SetVerticalScroll(y + (h or 0) - height)
+    end
+end)
+editBg:EnableMouse(true)
+editBg:SetScript("OnMouseDown", function()
+    popupEdit:SetFocus()
+end)
+
+local escapeBtn = CreateFrame("Button", "ChatFilterXPopupEscape", UIParent)
+escapeBtn:SetScript("OnClick", function()
+    if popup:IsShown() then
+        popupEdit:ClearFocus()
+        popup:Hide()
+    end
+end)
+popup:SetScript("OnShow", function()
+    if not InCombatLockdown() then
+        SetOverrideBindingClick(escapeBtn, true, "ESCAPE", "ChatFilterXPopupEscape")
+    end
+end)
+popup:SetScript("OnHide", function()
+    if not InCombatLockdown() then
+        ClearOverrideBindings(escapeBtn)
+    end
+end)
+
+local popupCancel = SmallButton(popup, nil, "Close", 80)
+popupCancel:SetPoint("BOTTOMLEFT", 16, 16)
+popupCancel:SetScript("OnClick", function()
+    popup:Hide()
+end)
+
+local popupSave = SmallButton(popup, nil, "Save", 80)
+popupSave:SetPoint("LEFT", popupCancel, "RIGHT", 8, 0)
+
+local grip = CreateFrame("Button", nil, popup)
+grip:SetWidth(16)
+grip:SetHeight(16)
+grip:SetPoint("BOTTOMRIGHT", -6, 6)
+grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+grip:SetScript("OnMouseDown", function()
+    popup:StartSizing("BOTTOMRIGHT")
+end)
+grip:SetScript("OnMouseUp", function()
+    popup:StopMovingOrSizing()
+end)
+popup:SetScript("OnSizeChanged", function(self, w)
+    popupEdit:SetWidth(math.max(200, (w or 460) - 70))
+end)
+
+-- mode: "button" | "global" | "export" | "import" | "log"
+local function OpenPopup(mode, titleText, hint, text, onSave)
+    popup.mode = mode
+    popup.onSave = onSave
+    popupTitle:SetText(titleText)
+    popupHint:SetText(hint or "")
+    popupEdit:SetText(ToEdit(text))
+    popupScroll:SetVerticalScroll(0)
+    if onSave then
+        popupSave:SetText(mode == "import" and "Import" or "Save")
+        popupSave:Show()
+    else
+        popupSave:Hide()
+    end
+    popup:Show()
+    if mode == "export" or mode == "log" then
+        popupEdit:HighlightText()
+    end
+    popupEdit:SetFocus()
+end
+Addon.OpenPopup = OpenPopup
+
+popupSave:SetScript("OnClick", function()
+    local fn = popup.onSave
+    local text = FromEdit(popupEdit:GetText())
+    popupEdit:ClearFocus()
+    popup:Hide()
+    if fn then
+        fn(text)
+    end
+end)
+
+local RULE_HINT = "Commas separate rules. + = AND, | = OR, !word = NOT, =word = whole word. New lines work like commas."
+
+---------------------------------------------------------------------------
+-- Controls
+---------------------------------------------------------------------------
+yCursor = -4
+SectionHeader("Chat filter")
+
+widgets.enable = OptionCheck("ChatFilterXEnable", "Enable chat filters",
+    "Master switch for the global list and chat buttons.",
+    function(on) CF():SetEnabled(on) end)
+
+OptionLabel("Global filter list", "Lines matching any rule are hidden. " .. RULE_HINT)
+local summary = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+summary:SetWidth(360)
+summary:SetJustifyH("LEFT")
+summary:SetPoint("TOPLEFT", 12, yCursor)
+summary:SetHeight(26)
+widgets.summary = summary
+yCursor = yCursor - 30
+
+local editGlobal = SmallButton(content, "ChatFilterXEditGlobal", "Edit list..", 90)
+editGlobal:SetPoint("TOPLEFT", 12, yCursor)
+local globalScope = SmallButton(content, "ChatFilterXGlobalScope", "Channels: All", 130)
+globalScope:SetPoint("LEFT", editGlobal, "RIGHT", 8, 0)
+widgets.globalScope = globalScope
+yCursor = yCursor - 30
+
+local function RefreshSummary()
+    local api = CF()
+    local text = api:GetText()
+    local short = text
+    if string.len(short) > 110 then
+        short = string.sub(short, 1, 107) .. "..."
+    end
+    summary:SetText(api:RuleCount() .. " rules: |cffbbbbbb" .. ToEdit(short) .. "|r")
+    globalScope:SetText("Channels: " .. api:ScopeLabel(api:GetGlobalScope()))
+end
+
+editGlobal:SetScript("OnClick", function()
+    OpenPopup("global", "Global filter list", RULE_HINT, CF():GetText(), function(text)
+        local n = CF():SaveText(text)
+        Print("global filter list saved (" .. n .. " rules).")
+        RefreshSummary()
+    end)
+end)
+globalScope:SetScript("OnClick", function()
+    local api = CF()
+    api:SetGlobalScope(api:NextScope(api:GetGlobalScope()))
+    RefreshSummary()
+end)
+
+widgets.opposite = OptionCheck("ChatFilterXOpposite", "Hide opposite faction in Dalaran",
+    "Hides chat in the other faction's languages while you are in Dalaran.",
+    function(on) CF():SetHideOpposite(on) end)
+
+widgets.whitelist = OptionCheck("ChatFilterXWhitelist", "Never filter friends, guild, party and raid",
+    "Messages and whispers from these players are always shown. Guild, officer, party, raid and battleground chat is never filtered.",
+    function(on) CF():SetWhitelist(on) end)
+
+widgets.whispers = OptionCheck("ChatFilterXWhispers", "Filter whispers from strangers",
+    "Applies the global list and chat buttons to whispers.",
+    function(on) CF():SetFilterWhispers(on) end)
+
+SectionHeader("Chat buttons")
+OptionLabel("Buttons on the chat tabs",
+    "Order, name, Filter.. (rules), channel scope, then Save. Grey button = matches hidden, green = shown. Clear the name and Save to remove.")
+local channelTop = yCursor
+local rowPool = {}
+
+local function SaveChatRow(holder)
+    local api = CF()
+    local status = api:SaveChannel(holder.index, holder.order:GetText(), holder.name:GetText(), holder.filterText or "", holder.scope)
+    holder.order:ClearFocus()
+    holder.name:ClearFocus()
+    if status == "saved" then
+        Print((holder.name:GetText() or "") .. " filter saved.")
+    elseif status == "deleted" then
+        Print("chat button removed.")
+    elseif status == "need" then
+        Print("enter a name.")
+    elseif status == "full" then
+        Print("12 chat buttons max.")
+    end
+    LayoutChannelRows()
+end
+
+local function CreateChannelRow(i)
+    local holder = CreateFrame("Frame", nil, content)
+    holder:SetWidth(370)
+    holder:SetHeight(22)
+    local orderEdit = CreateFrame("EditBox", "ChatFilterXRow" .. i .. "Order", holder, "InputBoxTemplate")
+    orderEdit:SetAutoFocus(false)
+    orderEdit:SetWidth(24)
+    orderEdit:SetHeight(20)
+    orderEdit:SetPoint("LEFT", holder, "LEFT", 4, 0)
+    orderEdit:SetMaxLetters(2)
+    orderEdit:SetNumeric(true)
+    local nameEdit = CreateFrame("EditBox", "ChatFilterXRow" .. i .. "Name", holder, "InputBoxTemplate")
+    nameEdit:SetAutoFocus(false)
+    nameEdit:SetWidth(84)
+    nameEdit:SetHeight(20)
+    nameEdit:SetPoint("LEFT", orderEdit, "RIGHT", 8, 0)
+    nameEdit:SetMaxLetters(24)
+    local filterBtn = SmallButton(holder, "ChatFilterXRow" .. i .. "Filter", "Filter..", 62)
+    filterBtn:SetPoint("LEFT", nameEdit, "RIGHT", 6, 0)
+    local scopeBtn = SmallButton(holder, "ChatFilterXRow" .. i .. "Scope", "All", 74)
+    scopeBtn:SetPoint("LEFT", filterBtn, "RIGHT", 4, 0)
+    local saveBtn = SmallButton(holder, "ChatFilterXRow" .. i .. "Save", "Save", 50)
+    saveBtn:SetPoint("LEFT", scopeBtn, "RIGHT", 4, 0)
+    local function clearFocus()
+        orderEdit:ClearFocus()
+        nameEdit:ClearFocus()
+    end
+    orderEdit:SetScript("OnEscapePressed", clearFocus)
+    nameEdit:SetScript("OnEscapePressed", clearFocus)
+    orderEdit:SetScript("OnEnterPressed", function() SaveChatRow(holder) end)
+    nameEdit:SetScript("OnEnterPressed", function() SaveChatRow(holder) end)
+    filterBtn:SetScript("OnClick", function()
+        local text = holder.filterText or ""
+        if text == "" then
+            text = CF():DefaultFilter(nameEdit:GetText() or "") or ""
+        end
+        local label = nameEdit:GetText() or ""
+        OpenPopup("button", "Filter: " .. (label ~= "" and label or "new button"), RULE_HINT, text, function(newText)
+            holder.filterText = newText
+            SaveChatRow(holder)
+        end)
+    end)
+    scopeBtn:SetScript("OnClick", function()
+        holder.scope = CF():NextScope(holder.scope)
+        scopeBtn:SetText(CF():ScopeLabel(holder.scope))
+    end)
+    scopeBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Channel scope")
+        GameTooltip:AddLine("Click to cycle: All, Trade, Global, General, Say/Yell, Whispers. Press Save to keep it.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    scopeBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    saveBtn:SetScript("OnClick", function() SaveChatRow(holder) end)
+    holder.order = orderEdit
+    holder.name = nameEdit
+    holder.scopeBtn = scopeBtn
+    return holder
+end
+
+-- Everything below the button rows lives in one holder that moves with the row count.
+local lower = CreateFrame("Frame", "ChatFilterXLowerSection", content)
+lower:SetWidth(380)
+local savedY = yCursor
+local savedContent = content
+content = lower
+yCursor = 0
+
+SectionHeader("Anti-spam")
+widgets.throttle = OptionCheck("ChatFilterXThrottle", "Throttle duplicated messages",
+    "Hides repeats of the same line (numbers, punctuation and spacing ignored) inside the time window. One-word lines only count per player. Whispers and group channels are not throttled.",
+    function(on) CF():SetThrottleDupes(on) end)
+
+local slider = CreateFrame("Slider", "ChatFilterXWindow", lower, "OptionsSliderTemplate")
+slider:SetWidth(220)
+slider:SetHeight(16)
+slider:SetPoint("TOPLEFT", 40, yCursor - 8)
+slider:SetMinMaxValues(0, 600)
+slider:SetValueStep(5)
+_G[slider:GetName() .. "Low"]:SetText("0s")
+_G[slider:GetName() .. "High"]:SetText("600s")
+slider:SetScript("OnValueChanged", function(self, value)
+    value = math.floor((value or 0) / 5 + 0.5) * 5
+    _G[self:GetName() .. "Text"]:SetText("Duplicate window: " .. value .. "s")
+    if not refreshing then
+        CF():SetThrottleWindow(value)
+    end
+end)
+widgets.slider = slider
+yCursor = yCursor - 44
+
+widgets.mute = OptionCheck("ChatFilterXAutoMute", "Auto-mute spammers for this session",
+    "Mutes a player who repeats the same line 3 times, or 3 players pasting the same long line within 60s. Session only; /cfx mutes, /cfx unmute <name>.",
+    function(on) CF():SetAutoMute(on) end)
+
+SectionHeader("Tools")
+OptionLabel("Test a chat line", "Runs the line through the live filters as a Trade message from a stranger.")
+local testEdit = CreateFrame("EditBox", "ChatFilterXTestEdit", lower, "InputBoxTemplate")
+testEdit:SetAutoFocus(false)
+testEdit:SetWidth(270)
+testEdit:SetHeight(20)
+testEdit:SetPoint("TOPLEFT", 18, yCursor)
+testEdit:SetMaxLetters(255)
+local testBtn = SmallButton(lower, "ChatFilterXTestButton", "Test", 60)
+testBtn:SetPoint("LEFT", testEdit, "RIGHT", 8, 0)
+yCursor = yCursor - 26
+local testResult = lower:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+testResult:SetWidth(360)
+testResult:SetJustifyH("LEFT")
+testResult:SetPoint("TOPLEFT", 14, yCursor)
+testResult:SetHeight(28)
+testResult:SetText("")
+yCursor = yCursor - 32
+local function RunTest()
+    local blocked, result = CF():Test(FromEdit(testEdit:GetText()))
+    if blocked then
+        testResult:SetText("|cffff6060" .. ToEdit(result) .. "|r")
+    else
+        testResult:SetText("|cff60ff60" .. ToEdit(result) .. "|r")
+    end
+    testEdit:ClearFocus()
+end
+testBtn:SetScript("OnClick", RunTest)
+testEdit:SetScript("OnEnterPressed", RunTest)
+testEdit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+widgets.testEdit, widgets.testButton, widgets.testResult = testEdit, testBtn, testResult
+
+local logBtn = SmallButton(lower, "ChatFilterXLogButton", "Log", 70)
+logBtn:SetPoint("TOPLEFT", 12, yCursor)
+local statsBtn = SmallButton(lower, "ChatFilterXStatsButton", "Stats", 70)
+statsBtn:SetPoint("LEFT", logBtn, "RIGHT", 6, 0)
+local exportBtn = SmallButton(lower, "ChatFilterXExportButton", "Export", 70)
+exportBtn:SetPoint("LEFT", statsBtn, "RIGHT", 6, 0)
+local importBtn = SmallButton(lower, "ChatFilterXImportButton", "Import", 70)
+importBtn:SetPoint("LEFT", exportBtn, "RIGHT", 6, 0)
+yCursor = yCursor - 30
+
+logBtn:SetScript("OnClick", function()
+    OpenPopup("log", "Hidden lines (newest first)", "Last 50 hidden lines this session: time, channel, sender, text and the reason.", CF():LogText())
+end)
+statsBtn:SetScript("OnClick", function()
+    OpenPopup("log", "Session stats", "Hidden lines this session by filter.", table.concat(CF():StatsLines(), "\n"))
+end)
+exportBtn:SetScript("OnClick", function()
+    OpenPopup("export", "Export", "Copy this text (Ctrl+C) to back up or share your global list and buttons.", CF():Export())
+end)
+importBtn:SetScript("OnClick", function()
+    OpenPopup("import", "Import", "Paste ChatFilterX export text. Replaces the global list and, if included, all buttons.", "", function(text)
+        local ok, msg = CF():Import(text)
+        Print(msg)
+        if ok and Addon.OnReady then
+            Addon.OnReady()
+        end
+    end)
+end)
+widgets.log, widgets.stats, widgets.export, widgets.import = logBtn, statsBtn, exportBtn, importBtn
+
+lower:SetHeight(math.abs(yCursor) + 4)
+content = savedContent
+yCursor = savedY
+
+LayoutChannelRows = function()
+    local list = CF():GetChannels() or {}
+    local n = #list
+    if n < 12 then
+        n = n + 1
+        list[n] = { order = "", name = "", text = "", scope = "ALL" }
+    end
+    for i = 1, n do
+        local row = rowPool[i]
+        if not row then
+            row = CreateChannelRow(i)
+            rowPool[i] = row
+        end
+        local data = list[i]
+        row.index = data.index
+        row.filterText = data.text or ""
+        row.scope = data.scope or "ALL"
+        row.scopeBtn:SetText(CF():ScopeLabel(row.scope))
+        row.order:SetText((data.order == nil or data.order == "") and "" or tostring(data.order))
+        row.name:SetText(data.name or "")
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", content, "TOPLEFT", 8, channelTop - (i - 1) * 26)
+        row:Show()
+    end
+    for i = n + 1, #rowPool do
+        rowPool[i]:Hide()
+    end
+    local y = channelTop - n * 26 - 4
+    lower:ClearAllPoints()
+    lower:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
+    y = y - lower:GetHeight()
+    content:SetHeight(math.max(400, math.abs(y) + 30))
+end
+Addon.LayoutChannelRows = LayoutChannelRows
+
+local function RefreshWidgets()
+    local api = CF()
+    refreshing = true
+    widgets.enable:SetChecked(api:IsEnabled())
+    widgets.opposite:SetChecked(api:HideOpposite())
+    widgets.whitelist:SetChecked(api:Whitelist())
+    widgets.whispers:SetChecked(api:FilterWhispers())
+    widgets.throttle:SetChecked(api:ThrottleDupes())
+    widgets.mute:SetChecked(api:AutoMute())
+    slider:SetValue(api:GetThrottleWindow())
+    _G[slider:GetName() .. "Text"]:SetText("Duplicate window: " .. api:GetThrottleWindow() .. "s")
+    refreshing = false
+    RefreshSummary()
+    LayoutChannelRows()
+end
+Addon.widgets = widgets
+
+panel.refresh = RefreshWidgets
+panel.cancel = RefreshWidgets
+panel.default = function()
+    CF():ResetDefaults()
+    RefreshWidgets()
+end
+panel:SetScript("OnShow", RefreshWidgets)
+
+InterfaceOptions_AddCategory(panel)
+Addon.OnReady = function()
+    if panel:IsShown() then
+        RefreshWidgets()
+    end
+end
+Addon.RefreshWidgets = RefreshWidgets
