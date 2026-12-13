@@ -7,10 +7,14 @@ Hides gold/boost/recruiting spam, duplicate lines and copy-paste bots, while nev
 
 ![](https://media.forgecdn.net/attachments/description/1871331/description_e43eb7e3-1332-4069-a3ec-e4d6523b5b80.png)
 
+***
 *   **Author:** Sorcher @ Icecrown
 *   **Version:** 2.0.0
 *   **SavedVariables:** `ChatFilterXDB` (account-wide)
+***
 
+
+[**https://youtu.be/KqCh1ocU9YU**](https://youtu.be/KqCh1ocU9YU)
 
 
 ## Features
