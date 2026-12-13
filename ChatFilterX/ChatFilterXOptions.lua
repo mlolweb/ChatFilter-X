@@ -680,8 +680,55 @@ panel:SetScript("OnSizeChanged", function()
     end
 end)
 
+
+---------------------------------------------------------------------------
+-- Draggable Interface Options window
+---------------------------------------------------------------------------
+local function DragStart(self)
+    if InCombatLockdown() then
+        return
+    end
+    InterfaceOptionsFrame:StartMoving()
+end
+
+local function DragStop()
+    InterfaceOptionsFrame:StopMovingOrSizing()
+end
+
+-- Lets a mouse-enabled child (panel, scroll area) drag the whole window.
+local function ForwardDrag(f)
+    if not f or f._cfxDragForward then
+        return
+    end
+    f._cfxDragForward = true
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:HookScript("OnDragStart", DragStart)
+    f:HookScript("OnDragStop", DragStop)
+end
+
+local function MakeInterfaceDraggable()
+    local f = InterfaceOptionsFrame
+    if not f or f._cfxDraggable then
+        return
+    end
+    f._cfxDraggable = true
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:SetClampedToScreen(true)
+    f:RegisterForDrag("LeftButton")
+    f:HookScript("OnDragStart", DragStart)
+    f:HookScript("OnDragStop", DragStop)
+    -- The addon page and its scroll area sit on top of the window and catch the mouse.
+    ForwardDrag(panel)
+    ForwardDrag(scroll)
+end
+Addon.MakeInterfaceDraggable = MakeInterfaceDraggable
+
 InterfaceOptions_AddCategory(panel)
+MakeInterfaceDraggable()
 Addon.OnReady = function()
+    MakeInterfaceDraggable()
     if panel:IsShown() then
         RefreshWidgets()
     end
