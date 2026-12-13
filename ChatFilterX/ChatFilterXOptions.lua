@@ -514,9 +514,11 @@ testEdit:SetHeight(20)
 testEdit:SetMaxLetters(255)
 FlowBelow(testEdit, 18, nil, 8)
 local testBtn = SmallButton(lower, "ChatFilterXTestButton", "Test", 60)
-testBtn:SetPoint("LEFT", testEdit, "RIGHT", 8, 0)
+-- The edit box is sized by the section; the button sits just right of it (no two-way anchors).
+testBtn:ClearAllPoints()
 testBtn:SetPoint("RIGHT", lower, "RIGHT", -8, 0)
-testEdit:SetPoint("RIGHT", testBtn, "LEFT", -12, 0)
+testBtn:SetPoint("CENTER", testEdit, "CENTER", 0, 0)
+testEdit:SetPoint("RIGHT", lower, "RIGHT", -76, 0)
 
 local testResult = WrapText(lower:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"))
 FlowBelow(testResult, 14, -8, 6)

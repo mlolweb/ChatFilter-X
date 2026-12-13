@@ -54,12 +54,6 @@ Matching is case-insensitive. Words of 3 characters or less (`is`, `lf`, `wts`) 
 - **Tools** - test box, **Log**, **Stats**, **Export**, **Import**.
 - **Defaults** - restores default rules and buttons with filters enabled.
 
-## Installation
-
-1. Copy the `ChatFilterX` folder into `World of Warcraft\Interface\AddOns\`.
-2. Enable **ChatFilterX** on the character screen AddOns list.
-3. Log in and type `/cfx`.
-
 ## Files
 
 - `ChatFilterX.toc` - addon metadata
